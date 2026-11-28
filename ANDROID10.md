@@ -24,9 +24,10 @@ Part of the compat work comes from
 
 ## Device requirements
 
-- Android System WebView 101 or newer for the map. Stock UIS8581A firmware ships
-  Chromium 90; install `com.google.android.webview` (a `minAPI29` build) and select it
-  under Developer options → WebView implementation.
+- Android System WebView 101 or newer for the map. Stock UIS8581A firmware ships Chromium 90, which leaves the map blank (Diagnostics → Map shows `map-init-exception: unexpected token '{'`). Install a recent Android System WebView (`com.google.android.webview`) from APKMirror: https://www.apkmirror.com/apk/google-inc/android-system-webview/
+  - Pick a variant marked `minAPI29` with `arm64-v8a`; `minAPI32` builds refuse to install on Android 10.
+  - The Play Store does not list WebView on these units and will not update it, so repeat this now and then.
+  - If the map still fails, select the new WebView under Developer options → WebView implementation, then check Diagnostics → WebView → Chromium major (should be 101 or higher).
 - arm64-v8a.
 
 ## How the build works
