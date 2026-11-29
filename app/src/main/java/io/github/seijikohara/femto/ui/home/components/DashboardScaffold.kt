@@ -1,7 +1,6 @@
 package io.github.seijikohara.femto.ui.home.components
 
 import android.location.Location
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -22,9 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.tooling.preview.Preview
@@ -56,6 +56,7 @@ import io.github.seijikohara.femto.data.places.PlaceTarget
 import io.github.seijikohara.femto.data.places.ReceivedPlace
 import io.github.seijikohara.femto.data.routing.RerouteStatus
 import io.github.seijikohara.femto.data.routing.RouteRowTime
+import io.github.seijikohara.femto.ui.common.platformDensity
 import io.github.seijikohara.femto.ui.destination.DestinationPanelHost
 import io.github.seijikohara.femto.ui.destination.LastFix
 import io.github.seijikohara.femto.ui.drawer.AppDrawerPanelHost
@@ -490,6 +491,65 @@ private fun DashboardContent(
     // highest the Marker position setting can put the marker (see DashboardOverlays).
     val markerMiddle = maxHeight / 2 - (if (dockPosition == DockPosition.TOP) dockExtent else 0.dp)
 
+    // The route overview (RouteOverview.kt): while the choice card is open, the OSM
+    // map shows the whole route in the part of the map no overlay covers, and the
+    // info cards step aside where there is no such part with them. The overlays
+    // report where they are only then (routeOverviewPart), so an ordinary drive
+    // measures and recomposes nothing more. The zoom buttons step the overview
+    // instead of the persisted zoom while the page reports it shown, counting
+    // from 0 for each choice.
+    val choiceSession = uiState.activeRoute?.choice?.session
+    val overviewBounds = remember { RouteOverviewBounds() }
+    // Whether the map on screen is a page that can be asked for an overview, as
+    // it reports it (WebMapView.onTakesOverviewChange). Without one nothing is
+    // measured or asked for and the cards keep their place: a map that shows a
+    // notice instead of its page, or is still loading it, would take the cards
+    // away for an overview that never comes, and with the vehicle at a
+    // standstill nothing would bring them back before the choice ends.
+    var mapTakesOverview by remember { mutableStateOf(false) }
+    val measuringOverview =
+        choiceSession != null && mapTakesOverview && mapConfig.backend == MapBackend.OSM && uiState.location != null
+    val overviewPartBounds = overviewBounds.takeIf { measuringOverview }
+    // The floor in the pixels the page judges by: its CSS px are dp of the
+    // platform's density, not of LocalDensity, which the Display size scales.
+    val context = LocalContext.current
+    val overviewMinSidePx = remember(context) { ROUTE_OVERVIEW_MIN_SIDE_CSS_PX * platformDensity(context).density }
+    // Derived, so a part that moves without moving the rectangle (the clock's
+    // seconds, say) recomposes nothing.
+    val measuredOverviewPlan by remember(overviewBounds, overviewMinSidePx) {
+        derivedStateOf { routeOverviewPlanOrNull(overviewBounds.bounds, overviewMinSidePx) }
+    }
+    // The page left the overview it was showing for this choice while the host
+    // still asked for it: the driver pressed locate to follow again. Nothing
+    // more is asked for this choice, so the request goes, the cards come back,
+    // and no later change of the layout takes the map out of the follow again.
+    // Saved, because the choice outlives the activity (ActiveRouteStore keeps it
+    // with its session): a rotation or a font-scale change must not ask again.
+    var overviewDismissed by rememberSaveable(choiceSession) { mutableStateOf(false) }
+    val overviewPlan = measuredOverviewPlan.takeIf { measuringOverview && !overviewDismissed }
+    // Aside as soon as the plan says so, not once the page shows the overview:
+    // the page can only fit the routes into room that is already free.
+    val infoCardsAside = rememberInfoCardsAside(overviewPlan)
+    var overviewZoomSteps by remember(choiceSession) { mutableIntStateOf(0) }
+    val routeOverview =
+        choiceSession?.let { session ->
+            overviewPlan?.request?.copy(zoomSteps = overviewZoomSteps, session = session)
+        }
+    // What the page reports for the request it holds now. A request withdrawn
+    // or replaced by a new choice's starts unshown, and so does one made again
+    // once a reloaded page takes it. The map passes on nothing the page says of
+    // an overview the host cleared (WebMapView's overview effect), so a `false`
+    // that finds this true is the page leaving the overview by itself.
+    var overviewShown by remember(routeOverview?.session) { mutableStateOf(false) }
+    val steppingOverview = overviewShown && routeOverview != null
+    val onZoom: (Int) -> Unit = { delta ->
+        if (steppingOverview) {
+            overviewZoomSteps = steppedOverviewZoom(overviewZoomSteps, delta)
+        } else {
+            onAction(HomeAction.AdjustMapZoom(delta))
+        }
+    }
+
     // The map fills the whole viewport, behind the dock and every overlay; it stays
     // composed as a single instance so the WebView is never torn down and rebuilt.
     // Its safe-area triple is the two side reserves and the bottom band computed
@@ -504,7 +564,11 @@ private fun DashboardContent(
                 leftSafeFraction = leftSafeFraction,
             ),
         onTap = { onAction(HomeAction.OpenMaps) },
-        modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .hazeSource(hazeState)
+                .routeOverviewPart(overviewPartBounds, RouteOverviewPart.MAP),
         recenterNonce = recenterNonce,
         online = online,
         onFollowChange = { following = it },
@@ -526,6 +590,12 @@ private fun DashboardContent(
             } else {
                 null
             },
+        routeOverview = routeOverview,
+        onOverviewChange = { shown ->
+            if (overviewShown && !shown) overviewDismissed = true
+            overviewShown = shown
+        },
+        onTakesOverviewChange = { mapTakesOverview = it },
     )
 
     // While a panel is open, the sliver of viewport outside the overlay box —
@@ -576,6 +646,9 @@ private fun DashboardContent(
         motionTier = motionTier,
         driverSide = driverSide,
         onRecenter = { recenterNonce++ },
+        onZoom = onZoom,
+        overviewBounds = overviewPartBounds,
+        infoCardsAside = infoCardsAside,
         onOverlayHeightChange = { overlayHeightPx = it },
         onAction = overlayAction,
         nowPlayingExpanded = nowPlayingExpanded,
@@ -644,7 +717,8 @@ private fun DashboardContent(
                         .fillMaxHeight()
                         .padding(dockFloatPadding(dockPosition, outerPad))
                 }
-            },
+            }.routeOverviewPart(overviewPartBounds, RouteOverviewPart.DOCK)
+                .testTag(DashboardTags.DOCK),
     )
 }
 
@@ -690,6 +764,15 @@ private fun DashboardOverlays(
     // clock, map controls, and speed reserve all flip to the driver's side.
     driverSide: DriverSide,
     onRecenter: () -> Unit,
+    // The zoom buttons' press, +1 or −1: the persisted zoom, or the route
+    // overview's own steps while it shows (see DashboardContent).
+    onZoom: (Int) -> Unit,
+    // Where each overlay reports its bounds while a route choice is open; null
+    // otherwise (see DashboardContent).
+    overviewBounds: RouteOverviewBounds?,
+    // Whether the info cards are aside for the route overview (see
+    // DashboardContent).
+    infoCardsAside: Boolean,
     onOverlayHeightChange: (Int) -> Unit,
     onAction: (HomeAction) -> Unit,
     // Every panel's expanded state is owned by the parent (see DashboardContent:
@@ -740,27 +823,16 @@ private fun DashboardOverlays(
     // same frame the panel starts fading out, rather than flashing empty
     // mid-exit.
     val expandedNowPlaying = (uiState.musicState as? MusicCardState.Playing)?.nowPlaying
-    var panelNowPlaying by remember { mutableStateOf(expandedNowPlaying) }
-    LaunchedEffect(expandedNowPlaying) {
-        if (expandedNowPlaying != null) panelNowPlaying = expandedNowPlaying
-    }
+    val panelNowPlaying = Motion.rememberLastNonNull(expandedNowPlaying)
     val expandedCalendar = uiState.calendar?.takeIf { it.hasAgenda }
-    var panelCalendar by remember { mutableStateOf(expandedCalendar) }
-    LaunchedEffect(expandedCalendar) {
-        if (expandedCalendar != null) panelCalendar = expandedCalendar
-    }
+    val panelCalendar = Motion.rememberLastNonNull(expandedCalendar)
     val expandedWeather = uiState.weather
-    var panelWeather by remember { mutableStateOf(expandedWeather) }
-    LaunchedEffect(expandedWeather) {
-        if (expandedWeather != null) panelWeather = expandedWeather
-    }
-    // The video panel's last state while the window was on: closing turns the
-    // window off and empties the file in one step, and the exit fade would
-    // otherwise show "Pick a video" in the panel the user just closed.
-    var panelVideo by remember { mutableStateOf(video) }
-    LaunchedEffect(video) {
-        if (video.windowEnabled) panelVideo = video
-    }
+    val panelWeather = Motion.rememberLastNonNull(expandedWeather)
+    // The video window's and panel's last state while the window was on:
+    // closing turns the window off and empties the file in one step, and the
+    // exit fade would otherwise show "Pick a video" in the surface the user
+    // just closed.
+    val lastVideo = Motion.rememberLastNonNull(video.takeIf { it.windowEnabled }) ?: video
 
     // LEFT driver side mirrors the dashboard start <-> end: the cards, clock, and speed
     // reserve move to the left; the map controls (opposite the cards) move to the
@@ -776,32 +848,46 @@ private fun DashboardOverlays(
     BoxWithConstraints(modifier = modifier) {
         // Map controls render only when the map does (a fix exists). The compass pins
         // to the top corner opposite the cards; the control column to the mid edge
-        // opposite the cards — both flip with the driver side.
-        if (uiState.location != null) {
+        // opposite the cards — both flip with the driver side. They fade in with
+        // the first fix through Presence, and report to the route overview from
+        // the node it fades, outside its scale, only while they show: controls
+        // that leave cover nothing.
+        val mapShown = uiState.location != null
+        Motion.Presence(
+            visible = mapShown,
+            tier = motionTier,
+            modifier =
+                Modifier
+                    .align(if (mirror) Alignment.TopEnd else Alignment.TopStart)
+                    .padding(outerPad)
+                    .routeOverviewPart(overviewBounds.takeIf { mapShown }, RouteOverviewPart.COMPASS),
+        ) {
             MapCompass(
                 bearingDeg = bearingDeg,
                 onTap = { onAction(HomeAction.ToggleMapNorthUp) },
                 hazeState = hazeState,
                 glassConfig = glassConfig,
-                modifier =
-                    Modifier
-                        .align(if (mirror) Alignment.TopEnd else Alignment.TopStart)
-                        .padding(outerPad)
-                        .testTag(DashboardTags.COMPASS),
+                modifier = Modifier.testTag(DashboardTags.COMPASS),
             )
+        }
+        Motion.Presence(
+            visible = mapShown,
+            tier = motionTier,
+            modifier =
+                Modifier
+                    .align(if (mirror) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(if (mirror) PaddingValues(end = outerPad) else PaddingValues(start = outerPad))
+                    .routeOverviewPart(overviewBounds.takeIf { mapShown }, RouteOverviewPart.MAP_CONTROLS),
+        ) {
             MapControlColumn(
                 showLocate = true,
                 following = following,
                 onLocate = onRecenter,
-                onZoomIn = { onAction(HomeAction.AdjustMapZoom(1)) },
-                onZoomOut = { onAction(HomeAction.AdjustMapZoom(-1)) },
+                onZoomIn = { onZoom(1) },
+                onZoomOut = { onZoom(-1) },
                 hazeState = hazeState,
                 glassConfig = glassConfig,
-                modifier =
-                    Modifier
-                        .align(if (mirror) Alignment.CenterEnd else Alignment.CenterStart)
-                        .padding(if (mirror) PaddingValues(end = outerPad) else PaddingValues(start = outerPad))
-                        .testTag(DashboardTags.MAP_CONTROLS),
+                modifier = Modifier.testTag(DashboardTags.MAP_CONTROLS),
             )
         }
 
@@ -832,6 +918,7 @@ private fun DashboardOverlays(
                             top = outerPad,
                         ),
                     ).onSizeChanged { clockSize = it }
+                    .routeOverviewPart(overviewBounds, RouteOverviewPart.CLOCK)
                     .testTag(DashboardTags.CLOCK),
         )
 
@@ -891,32 +978,23 @@ private fun DashboardOverlays(
                         .onSizeChanged {
                             speedHeightPx = it.height
                             onOverlayHeightChange(it.height)
-                        }.testTag(DashboardTags.SPEED),
+                        }.routeOverviewPart(overviewBounds, RouteOverviewPart.SPEED)
+                        .testTag(DashboardTags.SPEED),
             )
         }
 
+        // The info cards step aside for the route overview (infoCardsAside)
+        // through Presence, which takes away their drawing and, once they have
+        // faded, their nodes, so they take no touch while they are away. Nothing
+        // placed relative to them moves: the clock, the speed readout, the route
+        // cards and the map's safe area all read hasCards and the sizes computed
+        // above, never whether the cards are composed. The one size the cards
+        // report back, the wrapping portrait band's height, keeps its last
+        // value, because the node that reports it leaves with them instead of
+        // measuring empty.
         if (hasCards) {
-            FloatingCardColumn(
-                uiState = uiState,
-                temperatureUnit = temperatureUnit,
-                speedUnit = speedUnit,
-                panels = panels,
-                cardGap = cardGap,
-                // Landscape only: portrait's bottom band has no clock adjacency
-                // to preserve, so it keeps the calendar-first reading order.
-                calendarTrailing = mirror && landscapeCards,
-                is24Hour = is24Hour,
-                hazeState = hazeState,
-                glassConfig = glassConfig,
-                onAction = onAction,
-                onExpandNowPlaying = onExpandNowPlaying,
-                onExpandCalendar = onExpandCalendar,
-                onExpandWeather = onExpandWeather,
-                spectrum = spectrum,
-                calendarDateOnly = calendarDateOnly,
-                musicShowAlbum = musicShowAlbum,
-                musicShowArt = musicShowArt,
-                motionTier = motionTier,
+            Motion.Presence(
+                visible = !infoCardsAside,
                 modifier =
                     if (bottomCards) {
                         Modifier
@@ -934,6 +1012,7 @@ private fun DashboardOverlays(
                                     Modifier.height(bottomCardBand)
                                 },
                             ).padding(horizontal = outerPad, vertical = outerPad)
+                            .infoCardsOverviewPart(overviewBounds, infoCardsAside)
                     } else {
                         // Cards in a column on the driver's side, top-anchored and
                         // height-capped so they pair with the clock and never stretch;
@@ -952,9 +1031,32 @@ private fun DashboardOverlays(
                                     top = outerPad,
                                     bottom = outerPad,
                                 ),
-                            )
+                            ).infoCardsOverviewPart(overviewBounds, infoCardsAside)
                     },
-            )
+            ) {
+                FloatingCardColumn(
+                    uiState = uiState,
+                    temperatureUnit = temperatureUnit,
+                    speedUnit = speedUnit,
+                    panels = panels,
+                    cardGap = cardGap,
+                    // Landscape only: portrait's bottom band has no clock adjacency
+                    // to preserve, so it keeps the calendar-first reading order.
+                    calendarTrailing = mirror && landscapeCards,
+                    is24Hour = is24Hour,
+                    hazeState = hazeState,
+                    glassConfig = glassConfig,
+                    onAction = onAction,
+                    onExpandNowPlaying = onExpandNowPlaying,
+                    onExpandCalendar = onExpandCalendar,
+                    onExpandWeather = onExpandWeather,
+                    spectrum = spectrum,
+                    calendarDateOnly = calendarDateOnly,
+                    musicShowAlbum = musicShowAlbum,
+                    musicShowArt = musicShowArt,
+                    motionTier = motionTier,
+                )
+            }
         }
 
         // Where a route card goes between [cardMinWidth] and [cardMaxWidth]
@@ -1029,79 +1131,127 @@ private fun DashboardOverlays(
         // turnCardAndWindow is the one place that decides; TurnCardLayoutTest
         // checks every geometry at every display size.
         val turn = uiState.activeRoute?.turnCard
+        val turnSlots = routeCardSlots(TurnCardMaxWidth).takeIf { clockSize != IntSize.Zero && speedHeightPx > 0 }
         val turnLayout =
             turnCardAndWindow(
                 sizes = turn?.let { rememberTurnCardSizes(it, speedUnit) },
-                slots = routeCardSlots(TurnCardMaxWidth).takeIf { clockSize != IntSize.Zero && speedHeightPx > 0 },
+                slots = turnSlots,
                 // The window's top and bottom edges: its width sets its height.
                 window = videoPlacement?.let { it.top to it.top + it.width / VIDEO_ASPECT_RATIO },
                 gap = cardGap,
             )
+        // Neither the turn card nor the window is composed while that first
+        // measure is pending: Presence does not animate on first composition,
+        // so a card or a window there from the start appears with the
+        // dashboard instead of fading in one frame later.
+        val turnLayoutDecided = turn == null || turnSlots != null
 
-        // A window the turn card has priority over is not composed at all, so
-        // it is out of the semantics tree and takes no taps.
-        videoPlacement?.takeIf { turnLayout.windowShown }?.let { placement ->
-            VideoWindow(
-                state = video,
-                pictureVisible = videoPictureVisible,
-                onAction = onVideoAction,
-                onExpand = onExpandVideo,
-                surface = videoSurface,
-                hazeState = hazeState,
-                glassConfig = glassConfig,
+        // The route overlays come and go through Presence, each drawing its
+        // last state in its last place while it leaves: what sends one away
+        // empties its state or its place in the frame its exit starts. The
+        // window fades out while the turn card that takes its room fades in.
+        // A window the turn card has priority over leaves the composition once
+        // its exit ends, so it is then out of the semantics tree and takes no
+        // taps.
+        val shownWindow = videoPlacement?.takeIf { turnLayout.windowShown }
+        val lastWindow = Motion.rememberLastNonNull(shownWindow)
+        if (turnLayoutDecided) {
+            Motion.Presence(
+                visible = shownWindow != null,
                 modifier =
-                    Modifier
-                        .align(if (mirror) Alignment.TopEnd else Alignment.TopStart)
-                        .padding(
-                            if (mirror) {
-                                PaddingValues(end = placement.start, top = placement.top)
-                            } else {
-                                PaddingValues(start = placement.start, top = placement.top)
-                            },
-                        ).width(placement.width)
-                        .testTag(DashboardTags.VIDEO_WINDOW),
-            )
+                    lastWindow?.let { placement ->
+                        Modifier
+                            .align(if (mirror) Alignment.TopEnd else Alignment.TopStart)
+                            .padding(
+                                if (mirror) {
+                                    PaddingValues(end = placement.start, top = placement.top)
+                                } else {
+                                    PaddingValues(start = placement.start, top = placement.top)
+                                },
+                            ).width(placement.width)
+                            // Outside the fade's scale, and only while the window
+                            // shows: a leaving window covers nothing.
+                            .routeOverviewPart(
+                                overviewBounds.takeIf { shownWindow != null },
+                                RouteOverviewPart.VIDEO_WINDOW,
+                            )
+                    } ?: Modifier,
+            ) {
+                VideoWindow(
+                    state = lastVideo,
+                    pictureVisible = videoPictureVisible,
+                    onAction = onVideoAction,
+                    onExpand = onExpandVideo,
+                    surface = videoSurface,
+                    hazeState = hazeState,
+                    glassConfig = glassConfig,
+                    modifier = Modifier.testTag(DashboardTags.VIDEO_WINDOW),
+                )
+            }
         }
 
         // The route choice card (issue #389 phase 3), in the video window's
         // corner of the map and drawn over it: the card is brief, and the
         // window has nowhere else to go. Below the maximize panels, which
         // cover it while open.
-        uiState.activeRoute?.choice?.let { choice ->
-            val placement = routeCardPlacementFor(RouteChoiceCardMinWidth, RouteChoiceCardMaxWidth)
-            RouteChoiceCard(
-                choice = choice,
-                speedUnit = speedUnit,
-                onSelect = { index -> onAction(HomeAction.SelectRouteCandidate(index)) },
-                onClose = { onAction(HomeAction.CloseRouteChoice) },
-                hazeState = hazeState,
-                glassConfig = glassConfig,
-                modifier =
+        val shownChoice =
+            uiState.activeRoute?.choice?.let { choice ->
+                choice to routeCardPlacementFor(RouteChoiceCardMinWidth, RouteChoiceCardMaxWidth)
+            }
+        val lastChoice = Motion.rememberLastNonNull(shownChoice)
+        Motion.Presence(
+            visible = shownChoice != null,
+            modifier =
+                lastChoice?.let { (_, placement) ->
                     Modifier
                         .align(if (mirror) Alignment.TopEnd else Alignment.TopStart)
                         .padding(placement.insets(mirror))
                         .width(placement.width)
                         .heightIn(max = placement.maxHeight)
-                        .testTag(DashboardTags.ROUTE_CHOICE),
-            )
-        }
-
-        turn?.let { state ->
-            turnLayout.card?.let { (placement, form) ->
-                TurnCard(
-                    state = state,
+                        // Outside the fade's scale, so the card's settled place.
+                        .routeOverviewPart(
+                            overviewBounds.takeIf { shownChoice != null },
+                            RouteOverviewPart.ROUTE_CHOICE,
+                        )
+                } ?: Modifier,
+        ) {
+            lastChoice?.let { (choice, _) ->
+                RouteChoiceCard(
+                    choice = choice,
                     speedUnit = speedUnit,
-                    form = form,
+                    onSelect = { index -> onAction(HomeAction.SelectRouteCandidate(index)) },
+                    onClose = { onAction(HomeAction.CloseRouteChoice) },
                     hazeState = hazeState,
                     glassConfig = glassConfig,
-                    onToggleVoice = { onAction(HomeAction.ToggleSpokenPrompts) },
-                    modifier =
+                    modifier = Modifier.testTag(DashboardTags.ROUTE_CHOICE),
+                )
+            }
+        }
+
+        val shownTurn = turn?.let { state -> turnLayout.card?.let { place -> state to place } }
+        val lastTurn = Motion.rememberLastNonNull(shownTurn)
+        if (turnLayoutDecided) {
+            Motion.Presence(
+                visible = shownTurn != null,
+                modifier =
+                    lastTurn?.let { (_, place) ->
                         Modifier
                             .align(if (mirror) Alignment.TopEnd else Alignment.TopStart)
-                            .padding(placement.insets(mirror))
-                            .width(placement.width)
-                            .testTag(DashboardTags.TURN_CARD),
-                )
+                            .padding(place.placement.insets(mirror))
+                            .width(place.placement.width)
+                    } ?: Modifier,
+            ) {
+                lastTurn?.let { (state, place) ->
+                    TurnCard(
+                        state = state,
+                        speedUnit = speedUnit,
+                        form = place.form,
+                        hazeState = hazeState,
+                        glassConfig = glassConfig,
+                        onToggleVoice = { onAction(HomeAction.ToggleSpokenPrompts) },
+                        modifier = Modifier.testTag(DashboardTags.TURN_CARD),
+                    )
+                }
             }
         }
 
@@ -1133,10 +1283,9 @@ private fun DashboardOverlays(
         // maximize/minimize fades with a subtle scale so the panel grows into
         // place rather than popping; the exit renders panelNowPlaying so a
         // session ending mid-collapse still fades its last frame.
-        AnimatedVisibility(
+        Motion.Presence(
             visible = nowPlayingExpanded && expandedNowPlaying != null,
-            enter = Motion.panelEnter(motionTier, MaterialTheme.motionScheme),
-            exit = Motion.panelExit(motionTier, MaterialTheme.motionScheme),
+            tier = motionTier,
             modifier = Modifier.fillMaxSize().padding(outerPad),
         ) {
             panelNowPlaying?.let { nowPlaying ->
@@ -1159,10 +1308,9 @@ private fun DashboardOverlays(
             }
         }
 
-        AnimatedVisibility(
+        Motion.Presence(
             visible = calendarExpanded && expandedCalendar != null,
-            enter = Motion.panelEnter(motionTier, MaterialTheme.motionScheme),
-            exit = Motion.panelExit(motionTier, MaterialTheme.motionScheme),
+            tier = motionTier,
             modifier = Modifier.fillMaxSize().padding(outerPad),
         ) {
             panelCalendar?.let { snapshot ->
@@ -1179,10 +1327,9 @@ private fun DashboardOverlays(
             }
         }
 
-        AnimatedVisibility(
+        Motion.Presence(
             visible = weatherExpanded && expandedWeather != null,
-            enter = Motion.panelEnter(motionTier, MaterialTheme.motionScheme),
-            exit = Motion.panelExit(motionTier, MaterialTheme.motionScheme),
+            tier = motionTier,
             modifier = Modifier.fillMaxSize().padding(outerPad),
         ) {
             panelWeather?.let { snapshot ->
@@ -1202,10 +1349,9 @@ private fun DashboardOverlays(
             }
         }
 
-        AnimatedVisibility(
+        Motion.Presence(
             visible = tripExpanded,
-            enter = Motion.panelEnter(motionTier, MaterialTheme.motionScheme),
-            exit = Motion.panelExit(motionTier, MaterialTheme.motionScheme),
+            tier = motionTier,
             modifier = Modifier.fillMaxSize().padding(outerPad),
         ) {
             // The trip flyover's native path is a media-overlay SurfaceView that
@@ -1224,14 +1370,13 @@ private fun DashboardOverlays(
             )
         }
 
-        AnimatedVisibility(
+        Motion.Presence(
             visible = videoExpanded && video.windowEnabled,
-            enter = Motion.panelEnter(motionTier, MaterialTheme.motionScheme),
-            exit = Motion.panelExit(motionTier, MaterialTheme.motionScheme),
+            tier = motionTier,
             modifier = Modifier.fillMaxSize().padding(outerPad),
         ) {
             VideoPanel(
-                state = if (video.windowEnabled) video else panelVideo,
+                state = lastVideo,
                 pictureVisible = videoPictureVisible,
                 onAction = onVideoAction,
                 onCollapse = onCloseVideo,
@@ -1245,10 +1390,9 @@ private fun DashboardOverlays(
         // The app launcher, opened by the dock's APPS button (see the parent's
         // OpenAppDrawer interception). Unlike the data-backed panels it needs no
         // "has data" gate: an empty app list renders its own "No apps" state.
-        AnimatedVisibility(
+        Motion.Presence(
             visible = appsExpanded,
-            enter = Motion.panelEnter(motionTier, MaterialTheme.motionScheme),
-            exit = Motion.panelExit(motionTier, MaterialTheme.motionScheme),
+            tier = motionTier,
             modifier = Modifier.fillMaxSize().padding(outerPad),
         ) {
             AppDrawerPanelHost(
@@ -1266,10 +1410,9 @@ private fun DashboardOverlays(
         // only "Save current location" waits for one. The panel takes the
         // flag too, since the exit animation keeps it composed after the flag
         // has turned: what the close ends must end as the flag turns.
-        AnimatedVisibility(
+        Motion.Presence(
             visible = destinationExpanded,
-            enter = Motion.panelEnter(motionTier, MaterialTheme.motionScheme),
-            exit = Motion.panelExit(motionTier, MaterialTheme.motionScheme),
+            tier = motionTier,
             modifier = Modifier.fillMaxSize().padding(outerPad),
         ) {
             DestinationPanelHost(
@@ -1306,6 +1449,15 @@ private fun sideSafeFraction(
     reserve: Dp,
     width: Dp,
 ): Float = if (width > 0.dp) (reserve / width).coerceIn(0f, 1f) else 0f
+
+// The info cards' report to the route overview, on the node Presence fades: its
+// settled place, outside the fade's scale. Not while the cards are aside: cards
+// that leave cover nothing, from the frame their exit starts, so nothing a
+// fading node measures reaches the rectangle.
+private fun Modifier.infoCardsOverviewPart(
+    overviewBounds: RouteOverviewBounds?,
+    infoCardsAside: Boolean,
+): Modifier = routeOverviewPart(overviewBounds.takeIf { !infoCardsAside }, RouteOverviewPart.INFO_CARDS)
 
 // How far above the overlay box's bottom edge the speed readout ends. In landscape one
 // card gap, above the edge or the dock. In portrait the card band's extent and no more:
@@ -1349,6 +1501,7 @@ internal object DashboardTags {
     const val ROUTE_CHOICE = "dashboard-route-choice"
     const val TURN_CARD = "dashboard-turn-card"
     const val TURN_CARD_VOICE = "dashboard-turn-card-voice"
+    const val DOCK = "dashboard-dock"
 }
 
 // Where the video window sits, as insets from the top corner on the side

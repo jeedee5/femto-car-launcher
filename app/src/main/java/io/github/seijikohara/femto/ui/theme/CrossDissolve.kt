@@ -9,10 +9,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.IntSize
 
 /**
  * Cross-dissolve between discrete content states without the mid-transition
@@ -39,10 +46,28 @@ import androidx.compose.ui.graphics.graphicsLayer
  * are unaffected).
  *
  * State bookkeeping mirrors `androidx.compose.animation.Crossfade`: keep every
- * state whose layer is still fading, prune to the target once the transition
- * settles. The replace-in-place branch of the original is dropped because keys
- * here are the states themselves (`Motion.ContentCrossfade`'s discrete-key
- * contract), so "same key, different state" cannot occur.
+ * key whose layer is still fading, prune to the target's once the transition
+ * settles. The layers and the transition key on [contentKey] of each state,
+ * the state itself by default, so a new state under the key already showing
+ * starts no dissolve: that layer recomposes with the new state in place, as
+ * `Crossfade`'s `contentKey` replaces it, while a leaving layer keeps the last
+ * state its key had. A new key composes a new layer, so state remembered
+ * inside the old one (a scroll position) does not carry over; which keys a
+ * scrolling region tolerates is [Motion.ContentCrossfade]'s contract.
+ *
+ * While states mix, the layers may differ in height; [contentAlignment] places
+ * each in the container as its content aligns itself, so content a layer
+ * centres vertically stays at one height in both layers instead of the shorter
+ * layer riding at the top.
+ *
+ * A leaving layer takes no pointer input: it consumes every tap within its
+ * bounds, and every tap on a control of its own whose target overhangs them, so
+ * a tap where the arriving layer has no control does nothing rather than act on
+ * the content that is going. A layer that arrives with a new key is
+ * composed after the others, so it lies above them and its own controls take
+ * taps through the dissolve. A key that comes back while its old layer is still
+ * fading keeps that layer's place: where a leaving layer lies above it, a tap is
+ * swallowed until the dissolve ends.
  *
  * [Motion.ContentCrossfade] is the only intended entry point; call sites keep
  * routing through it for the tier-aware spec.
@@ -53,17 +78,25 @@ internal fun <T> CrossDissolve(
     animationSpec: FiniteAnimationSpec<Float>,
     label: String,
     modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart,
+    contentKey: (T) -> Any? = { it },
     content: @Composable (T) -> Unit,
 ) {
-    val transition = updateTransition(targetState, label)
-    val currentlyVisible = remember { mutableStateListOf(targetState) }
-    if (targetState !in currentlyVisible) {
-        currentlyVisible.add(targetState)
+    val targetKey = contentKey(targetState)
+    val transition = updateTransition(targetKey, label)
+    val currentlyVisible = remember { mutableStateListOf(targetKey) }
+    // The last state each composed key had. Not snapshot state: it is written
+    // while composing, and only this composition reads it, in the same pass.
+    val lastStates = remember { mutableMapOf<Any?, T>() }
+    lastStates[targetKey] = targetState
+    if (targetKey !in currentlyVisible) {
+        currentlyVisible.add(targetKey)
     }
     if (transition.currentState == transition.targetState &&
         (currentlyVisible.size > 1 || currentlyVisible.firstOrNull() != transition.targetState)
     ) {
         currentlyVisible.removeAll { it != transition.targetState }
+        lastStates.keys.retainAll { it == transition.targetState }
     }
     Box(
         modifier.graphicsLayer {
@@ -73,24 +106,68 @@ internal fun <T> CrossDissolve(
             compositingStrategy =
                 if (currentlyVisible.size > 1) CompositingStrategy.Offscreen else CompositingStrategy.Auto
         },
+        contentAlignment = contentAlignment,
     ) {
-        for (state in currentlyVisible) {
-            key(state) {
+        for (layerKey in currentlyVisible) {
+            key(layerKey) {
                 val alpha by transition.animateFloat(
                     transitionSpec = { animationSpec },
                     label = "alpha",
-                ) { if (it == state) 1f else 0f }
+                ) { if (it == layerKey) 1f else 0f }
                 Box(
-                    Modifier.graphicsLayer {
-                        this.alpha = alpha
-                        // Plus only while mixing — a settled child must composite
-                        // source-over, or it would add into the live backdrop.
-                        blendMode = if (currentlyVisible.size > 1) BlendMode.Plus else BlendMode.SrcOver
-                    },
+                    Modifier
+                        .then(if (layerKey == targetKey) Modifier else Modifier.consumePointerInput())
+                        .graphicsLayer {
+                            this.alpha = alpha
+                            // Plus only while mixing — a settled child must composite
+                            // source-over, or it would add into the live backdrop.
+                            blendMode = if (currentlyVisible.size > 1) BlendMode.Plus else BlendMode.SrcOver
+                        },
                 ) {
-                    content(state)
+                    content(lastStates.getValue(layerKey))
                 }
             }
         }
     }
+}
+
+// A leaving layer's guard: it consumes every pointer change in the initial pass,
+// before the layer's own controls see it, so a tap on content that is going does
+// nothing rather than act on it. That holds beyond the layer's bounds too: a
+// control's tap target may overhang the layer that holds it (the speed readout's
+// row buttons), and the guard takes those taps as well. Semantics stay, so the
+// layer is still found by tests and read by accessibility services until it is
+// pruned. An element that [Motion.Presence] fades out with a control inside
+// takes the same guard.
+internal fun Modifier.consumePointerInput(): Modifier = this then ConsumePointerInputElement
+
+private data object ConsumePointerInputElement : ModifierNodeElement<ConsumePointerInputNode>() {
+    override fun create() = ConsumePointerInputNode()
+
+    override fun update(node: ConsumePointerInputNode) = Unit
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "consumePointerInput"
+    }
+}
+
+// A node of its own rather than `Modifier.pointerInput`: hit testing leaves an
+// ancestor out of a tap that lands on a child beyond the ancestor's bounds unless
+// the ancestor's node answers [interceptOutOfBoundsChildEvents] with true, and
+// the node behind `pointerInput` always answers false, whatever its block sets
+// on the scope's property of the same name (Compose UI 1.13.0).
+private class ConsumePointerInputNode :
+    Modifier.Node(),
+    PointerInputModifierNode {
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize,
+    ) {
+        if (pass == PointerEventPass.Initial) pointerEvent.changes.forEach { it.consume() }
+    }
+
+    override fun onCancelPointerInput() = Unit
+
+    override fun interceptOutOfBoundsChildEvents() = true
 }
