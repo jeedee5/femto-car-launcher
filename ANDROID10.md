@@ -22,6 +22,8 @@ Part of the compat work comes from
 
 - **Music sources panel** (`ui/musicsources/`, `data/music/MusicSources.kt`): a dashboard panel above the music card with one-tap shortcuts to the music apps you pick (pencil/+ button) plus the app that played last (marked with a dot). A tap pauses the current player, then starts the chosen app in the background through the launcher's resume chain; apps without a media browser service (a head unit's radio or Bluetooth music) are opened instead. Toggle under Settings → Panels → Music sources. Kept in its own files so upstream merges stay conflict-free; the only hooks are one call in `DashboardScaffold.kt` and one row in `PanelsSection.kt`.
 
+- **Phone button on head units** (`data/apps/HeadUnitPhoneApps.kt`): upstream's Phone button sends `ACTION_DIAL` and falls back to the contacts app; on these units neither exists, so the button did nothing. The fork tries the head unit's Bluetooth phone app in between (`com.autochips.bluetooth/.MainBluetoothActivity` on the UIS8581A/ZA001). The only hook is a few lines in `MainActivity.launchDialer`.
+
 ## Device requirements
 
 - Android System WebView 101 or newer for the map. Stock UIS8581A firmware ships Chromium 90, which leaves the map blank (Diagnostics → Map shows `map-init-exception: unexpected token '{'`). Install a recent Android System WebView (`com.google.android.webview`) from APKMirror: https://www.apkmirror.com/apk/google-inc/android-system-webview/

@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.seijikohara.femto.data.apps.AppsRepository
+import io.github.seijikohara.femto.data.apps.HeadUnitPhoneApps
 import io.github.seijikohara.femto.data.common.hasBluetoothConnectPermission
 import io.github.seijikohara.femto.data.common.hasReadCalendarPermission
 import io.github.seijikohara.femto.data.common.hasReadPhoneStatePermission
@@ -649,7 +650,15 @@ class MainActivity : ComponentActivity() {
     // no telephony and so no phone app: there the contacts app, where this
     // button led before, is the closest thing to one.
     private fun launchDialer() {
-        if (!tryStartActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
+        // Fork addition: a head unit's Bluetooth phone app (HeadUnitPhoneApps) is tried before the contacts app,
+        // since those units answer neither ACTION_DIAL nor the contacts category.
+        if (!tryStartActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) &&
+            HeadUnitPhoneApps.components.none { component ->
+                tryStartActivity(
+                    Intent(Intent.ACTION_MAIN).setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        ) {
             launchAppCategory(Intent.CATEGORY_APP_CONTACTS)
         }
     }
