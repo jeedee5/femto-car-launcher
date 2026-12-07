@@ -15,14 +15,11 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.display.MotionTier
 import io.github.seijikohara.femto.testfixtures.DashboardFixtures
+import io.github.seijikohara.femto.testfixtures.DashboardGeometries
+import io.github.seijikohara.femto.testfixtures.TestDashboard
+import io.github.seijikohara.femto.testfixtures.stringRes
 import io.github.seijikohara.femto.ui.home.components.CALENDAR_CARD_TAG
-import io.github.seijikohara.femto.ui.home.components.DashboardScaffold
-import io.github.seijikohara.femto.ui.home.components.GlassConfig
-import io.github.seijikohara.femto.ui.home.components.MapConfig
-import io.github.seijikohara.femto.ui.home.components.PanelVisibility
 import io.github.seijikohara.femto.ui.home.components.WEATHER_CARD_TAG
-import io.github.seijikohara.femto.ui.locale.SpeedUnit
-import io.github.seijikohara.femto.ui.locale.TemperatureUnit
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import org.junit.Rule
@@ -44,7 +41,6 @@ import kotlin.test.assertTrue
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [33])
 class InfoCardScrollLayoutTest {
     @get:Rule
     val rule = createComposeRule()
@@ -54,20 +50,9 @@ class InfoCardScrollLayoutTest {
     private fun setDashboard() {
         rule.setContent {
             FemtoTheme(motionTier = MotionTier.STANDARD) {
-                DashboardScaffold(
-                    uiState = DashboardFixtures.state,
-                    is24Hour = true,
-                    showClockSeconds = true,
-                    speedUnit = SpeedUnit.KILOMETERS_PER_HOUR,
-                    temperatureUnit = TemperatureUnit.CELSIUS,
-                    mapConfig = MapConfig(),
-                    panels = PanelVisibility(),
-                    glassConfig = GlassConfig(),
-                    onAction = {},
-                    modifier = Modifier.fillMaxSize(),
+                TestDashboard(
                     clock = DashboardFixtures.fixedClock,
                     mapSurface = { _, _ -> Box(Modifier.fillMaxSize()) },
-                    motionTier = MotionTier.STANDARD,
                 )
             }
         }
@@ -89,7 +74,7 @@ class InfoCardScrollLayoutTest {
         cardTag: String,
         expandLabel: Int,
     ): CardParts {
-        val content = hasContentDescription(context.getString(expandLabel))
+        val content = hasContentDescription(stringRes(expandLabel))
         val region =
             SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(content)
         return CardParts(bounds(hasTestTag(cardTag)), bounds(content), bounds(region))
@@ -120,11 +105,11 @@ class InfoCardScrollLayoutTest {
 
     // The head unit: the cards in a column on the driver's side.
     @Test
-    @Config(qualifiers = "w853dp-h512dp-mdpi")
+    @Config(qualifiers = DashboardGeometries.HEAD_UNIT_853X512)
     fun `the forecast and the agenda fill their cards on the head unit`() = assertTopRowFillsItsCards()
 
     // A portrait phone: the cards in the bottom band.
     @Test
-    @Config(qualifiers = "w412dp-h915dp-mdpi")
+    @Config(qualifiers = DashboardGeometries.PHONE_PORTRAIT_412X915)
     fun `the forecast and the agenda fill their cards in portrait`() = assertTopRowFillsItsCards()
 }

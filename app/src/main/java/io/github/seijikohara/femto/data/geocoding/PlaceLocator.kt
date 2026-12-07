@@ -5,13 +5,11 @@ import android.location.Address
 import android.location.Geocoder
 import android.os.Build
 import android.util.Log
+import io.github.seijikohara.femto.data.common.runCatchingUnlessCancelled
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.coroutines.resume
 
 private const val TAG = "PlaceLocator"
 
@@ -56,39 +54,23 @@ internal class PlatformPlaceLocator(
             PlaceLookup.Failed
         } else {
             withContext(ioDispatcher) {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        suspendCancellableCoroutine<PlaceLookup> { continuation ->
-                            // The API 33+ listener form; the blocking overload is deprecated from API 33.
-                            Geocoder(appContext, localeProvider()).getFromLocationName(
-                                text,
-                                1,
-                                object : Geocoder.GeocodeListener {
-                                    override fun onGeocode(addresses: MutableList<Address>) {
-                                        continuation.resume(addresses.firstOrNull()?.toLookup() ?: PlaceLookup.NotFound)
-                                    }
-
-                                    override fun onError(errorMessage: String?) {
-                                        Log.w(TAG, "geocode error: $errorMessage")
-                                        continuation.resume(PlaceLookup.Failed)
-                                    }
-                                },
-                            )
-                        }
-                    } else {
-                        // Android 10-12 only have the blocking overload; this already runs on ioDispatcher.
-                        @Suppress("DEPRECATION")
-                        Geocoder(appContext, localeProvider())
-                            .getFromLocationName(text, 1)
-                            ?.firstOrNull()
-                            ?.toLookup()
-                            ?: PlaceLookup.NotFound
+                runCatchingUnlessCancelled(onFailure = { error -> Log.w(TAG, "geocode failed", error) }) {
+                    // The listener form from API 33, where the blocking overload is deprecated; the blocking one below
+                    // it (fork: minSdk 29).
+                    when (
+                        val answer =
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                awaitGeocode(TAG, "geocode") { listener ->
+                                    Geocoder(appContext, localeProvider()).getFromLocationName(text, 1, listener)
+                                }
+                            } else {
+                                Geocoder(appContext, localeProvider()).locationNameAnswer(text, 1)
+                            }
+                    ) {
+                        is GeocodeAnswer.Addresses -> answer.list.firstOrNull()?.toLookup() ?: PlaceLookup.NotFound
+                        GeocodeAnswer.Error -> PlaceLookup.Failed
                     }
-                }.getOrElse { error ->
-                    if (error is CancellationException) throw error
-                    Log.w(TAG, "geocode failed", error)
-                    PlaceLookup.Failed
-                }
+                }.getOrElse { PlaceLookup.Failed }
             }
         }
 }

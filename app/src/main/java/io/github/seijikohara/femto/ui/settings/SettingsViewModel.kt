@@ -6,7 +6,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.calendar.CalendarCatalog
 import io.github.seijikohara.femto.data.calendar.CalendarCatalogState
@@ -46,6 +47,7 @@ import io.github.seijikohara.femto.data.video.VideoSourceGrants
 import io.github.seijikohara.femto.data.video.adoptSourceOrRefusal
 import io.github.seijikohara.femto.data.voice.SpeechAvailability
 import io.github.seijikohara.femto.data.voice.TurnSpeaker
+import io.github.seijikohara.femto.ui.common.application
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +63,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
@@ -134,12 +135,12 @@ internal class SettingsViewModel(
     // can block; tests pass their own dispatcher.
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     // The routing data on the device while routing is offered, else null
-    // (routingDataSummaryFlow); off unless a test turns it on.
-    routingData: Flow<RoutingDataSummary?> = flowOf(null),
+    // (routingDataSummaryFlow).
+    routingData: Flow<RoutingDataSummary?>,
     // What the device's text-to-speech engines say about English, asked once and only where the Navigation category
     // is offered; null means not asked, which leaves the Spoken prompts switch working. The factory's engines are
     // started for the question, so it never runs in a build without routing.
-    private val speechAvailability: suspend () -> SpeechAvailability? = { null },
+    private val speechAvailability: suspend () -> SpeechAvailability?,
 ) : ViewModel() {
     // VM-local export progress folded into the derived UiState below; every
     // other UiState field mirrors a persisted store, the updater's state aside.
@@ -165,63 +166,10 @@ internal class SettingsViewModel(
             availableCalendars,
         ) { display, font, location, hiddenCalendars, catalog ->
             SettingsUiState(
-                themeMode = display.themeMode,
-                accentColor = display.accentColor,
-                uiScale = display.uiScale,
-                speedUnit = display.speedUnit,
-                temperatureUnit = display.temperatureUnit,
-                clock = display.clock,
-                showClockSeconds = display.showClockSeconds,
-                fullscreen = display.fullscreen,
-                dockPosition = display.dockPosition,
-                dockWidth = display.dockWidth,
-                driverSide = display.driverSide,
-                motionTier = display.motionTier,
-                orientation = display.orientation,
-                keepScreenOn = display.keepScreenOn,
-                assistantLaunch = display.assistantLaunch,
-                mapStyle = display.mapStyle,
-                mapSchemeLight = display.mapSchemeLight,
-                mapSchemeDark = display.mapSchemeDark,
-                mapTiltDeg = display.mapTiltDeg,
-                mapZoom = display.mapZoom,
-                mapNorthUp = display.mapNorthUp,
-                mapMarkerPos = display.mapMarkerPos,
-                map3dBuildings = display.map3dBuildings,
-                mapTerrain = display.mapTerrain,
-                glassBlurRadius = display.glassBlurRadius,
-                glassTintScale = display.glassTintScale,
-                glassShowBorder = display.glassShowBorder,
-                glassShadowEnabled = display.glassShadowEnabled,
-                glassShadowIntensity = display.glassShadowIntensity,
-                glassShadowSizeDp = display.glassShadowSizeDp,
-                fontBaseSizeSp = display.fontBaseSizeSp,
-                fontWeightStep = display.fontWeightStep,
-                fontLetterSpacingCentiEm = display.fontLetterSpacingCentiEm,
-                showCalendar = display.showCalendar,
-                showWeather = display.showWeather,
-                showMusic = display.showMusic,
-                calendarDateOnly = display.calendarDateOnly,
-                musicSpectrum = display.musicSpectrum,
-                musicShowAlbum = display.musicShowAlbum,
-                musicShowArt = display.musicShowArt,
-                mapBackend = display.mapBackend,
-                googleMapsApiKey = display.googleMapsApiKey,
-                googleMapsMapId = display.googleMapsMapId,
-                googleMapsRendering = display.googleMapsRendering,
-                googleMapsMapType = display.googleMapsMapType,
-                googleMapsTraffic = display.googleMapsTraffic,
-                mapTileHost = display.mapTileHost,
-                mapCustomStyleUrl = display.mapCustomStyleUrl,
+                display = display,
                 latinFont = font.latin.displayNameOrNull,
                 cjkFont = font.cjk.displayNameOrNull,
-                locationQuality = location.quality,
-                locationIntervalMillis = location.intervalMillis,
-                locationMinDistanceMeters = location.minUpdateDistanceMeters,
-                backgroundRangingEnabled = location.backgroundRangingEnabled,
-                tripAutoReset = location.tripAutoReset,
-                trackRecordingEnabled = location.trackRecordingEnabled,
-                trackRetention = location.trackRetention,
+                location = location,
                 availableCalendars = catalog.calendars,
                 hiddenCalendarIds = hiddenCalendars,
                 hasCalendarAccess = catalog.hasAccess,
@@ -337,18 +285,7 @@ internal class SettingsViewModel(
             navigationPreferences.settings.catchAsDefault(TAG, "navigation settings", NavigationSettings.Default),
             speech,
         ) { settings, speechAnswer ->
-            NavigationSettingsUi(
-                rerouteAutomatically = settings.rerouteAutomatically,
-                suggestOtherRoutes = settings.suggestOtherRoutes,
-                restoreRouteAfterRestart = settings.restoreRouteAfterRestart,
-                routeRowTime = settings.routeRowTime,
-                vehicleOnRouteLine = settings.vehicleOnRouteLine,
-                turnCard = settings.turnCard,
-                turnCardNextAfter = settings.turnCardNextAfter,
-                turnCardStraight = settings.turnCardStraight,
-                spokenPrompts = settings.spokenPrompts,
-                speech = speechAnswer,
-            )
+            NavigationSettingsUi(settings, speechAnswer)
         }.distinctUntilChanged()
 
     // Folded in here rather than into the store combine above, which already holds
@@ -886,100 +823,96 @@ internal class SettingsViewModel(
             ?: VideoFileSummary.Unavailable
 }
 
-internal class SettingsViewModelFactory(
-    private val application: Application,
-) : ViewModelProvider.Factory {
-    override fun <T : ViewModel> create(
-        modelClass: Class<T>,
-        extras: CreationExtras,
-    ): T {
-        val locationGraph = LocationGraph.get(application)
-
-        @Suppress("UNCHECKED_CAST")
-        return SettingsViewModel(
-            displayPreferences = DisplayPreferences(application),
-            fontPreferences = FontPreferences(application),
-            locationPreferences = LocationPreferences(application),
-            calendarPreferences = CalendarPreferences(application),
-            dockPreferences = DockPreferences(application),
-            trackLog = trackLogPort(application),
-            availableCalendars = CalendarCatalog(application).availableCalendarsFlow(),
-            updater = updaterPort(application),
-            updatePreferences = UpdatePreferences(application),
-            // The dashboard's own location pipeline: one GPS registration shared
-            // with the sheet's host, not a second one for this screen.
-            motion = locationGraph.vehicleMotion(),
-            videoPreferences = VideoPreferences(application),
-            videoGrants = ContentResolverVideoSourceGrants(application),
-            navigationPreferences = NavigationPreferences(application),
-            offlineRegionsAvailable = application.resources.getBoolean(R.bool.offline_regions_enabled),
-            routingData =
-                routingDataSummaryFlow(
-                    available =
-                        routingAvailableFlow(
-                            enabled = application.resources.getBoolean(R.bool.routing_enabled),
-                            settings = DisplayPreferences(application).settings,
-                        ),
-                    // Reached only where routing is offered, so a build without
-                    // it never creates the store.
-                    installed = { RoutingTileStore.get(application).installed },
-                ),
-            // Reached only where the Navigation category is offered, so a build without routing never creates the
-            // speaker.
-            speechAvailability = { TurnSpeaker.get(application).availability() },
-        ) as T
+internal val SettingsViewModelFactory: ViewModelProvider.Factory =
+    viewModelFactory {
+        initializer {
+            val application = application()
+            val locationGraph = LocationGraph.get(application)
+            val displayPreferences = DisplayPreferences(application)
+            SettingsViewModel(
+                displayPreferences = displayPreferences,
+                fontPreferences = FontPreferences(application),
+                locationPreferences = LocationPreferences(application),
+                calendarPreferences = CalendarPreferences(application),
+                dockPreferences = DockPreferences(application),
+                trackLog = trackLogPort(application),
+                availableCalendars = CalendarCatalog(application).availableCalendarsFlow(),
+                updater = updaterPort(application),
+                updatePreferences = UpdatePreferences(application),
+                // The dashboard's own location pipeline: one GPS registration shared
+                // with the sheet's host, not a second one for this screen.
+                motion = locationGraph.vehicleMotion(),
+                videoPreferences = VideoPreferences(application),
+                videoGrants = ContentResolverVideoSourceGrants(application),
+                navigationPreferences = NavigationPreferences(application),
+                offlineRegionsAvailable = application.resources.getBoolean(R.bool.offline_regions_enabled),
+                routingData =
+                    routingDataSummaryFlow(
+                        available =
+                            routingAvailableFlow(
+                                enabled = application.resources.getBoolean(R.bool.routing_enabled),
+                                settings = displayPreferences.settings,
+                            ),
+                        // Reached only where routing is offered, so a build without
+                        // it never creates the store.
+                        installed = { RoutingTileStore.get(application).installed },
+                    ),
+                // Reached only where the Navigation category is offered, so a build without routing never creates the
+                // speaker.
+                speechAvailability = { TurnSpeaker.get(application).availability() },
+            )
+        }
     }
 
-    // Collected through UpdateRepository.observe, so even a sheet restored before
-    // the dashboard's first subscription resolves the updater off the main
-    // thread. The actions run on taps, long after it exists.
-    private fun updaterPort(application: Application): UpdaterPort =
-        object : UpdaterPort {
-            private val repository get() = UpdateRepository.get(application)
+// Collected through UpdateRepository.observe, so even a sheet restored before
+// the dashboard's first subscription resolves the updater off the main
+// thread. The actions run on taps, long after it exists.
+private fun updaterPort(application: Application): UpdaterPort =
+    object : UpdaterPort {
+        private val repository get() = UpdateRepository.get(application)
 
-            override val state: Flow<UpdateState> = UpdateRepository.observe(application) { it.state }
+        override val state: Flow<UpdateState> = UpdateRepository.observe(application) { it.state }
 
-            override val updatedTo: Flow<String?> = UpdateRepository.observe(application) { it.updatedTo }
+        override val updatedTo: Flow<String?> = UpdateRepository.observe(application) { it.updatedTo }
 
-            override fun checkNow() = repository.checkNow()
+        override fun checkNow() = repository.checkNow()
 
-            override fun download() = repository.download()
+        override fun download() = repository.download()
 
-            override fun install() = repository.install()
+        override fun install() = repository.install()
 
-            override fun discard() = repository.discard()
+        override fun discard() = repository.discard()
 
-            override fun skip() = repository.skip()
+        override fun skip() = repository.skip()
 
-            override fun acknowledgeUpdatedTo() = repository.acknowledgeUpdatedTo()
-        }
+        override fun acknowledgeUpdatedTo() = repository.acknowledgeUpdatedTo()
+    }
 
-    // The one place UI meets the recorder: SAF document opening stays here so
-    // the data layer never sees a Uri or ContentResolver.
-    private fun trackLogPort(application: Application): TrackLogPort =
-        object : TrackLogPort {
-            private val trackLog get() = LocationGraph.get(application).trackLog
+// The one place UI meets the recorder: SAF document opening stays here so
+// the data layer never sees a Uri or ContentResolver.
+private fun trackLogPort(application: Application): TrackLogPort =
+    object : TrackLogPort {
+        private val trackLog get() = LocationGraph.get(application).trackLog
 
-            // The whole pipeline runs off the main thread and under one
-            // runCatching: openOutputStream is a Binder call into an arbitrary
-            // DocumentsProvider (a cloud target can block), and use{}'s close()
-            // can throw on a full/ejected disk — an escape from here would crash
-            // the HOME app. "wt" truncates, so overwriting a longer previous
-            // export can't leave stale bytes after </gpx>. CancellationException
-            // is rethrown to keep structured concurrency intact.
-            override suspend fun exportTo(uri: Uri): Long? =
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        application.contentResolver
-                            .openOutputStream(uri, "wt")
-                            ?.use { output -> trackLog.exportGpx(output) }
-                    }.getOrElse { e ->
-                        if (e is CancellationException) throw e
-                        Log.e(TAG, "track-log export failed", e)
-                        null
-                    }
+        // The whole pipeline runs off the main thread and under one
+        // runCatching: openOutputStream is a Binder call into an arbitrary
+        // DocumentsProvider (a cloud target can block), and use{}'s close()
+        // can throw on a full/ejected disk — an escape from here would crash
+        // the HOME app. "wt" truncates, so overwriting a longer previous
+        // export can't leave stale bytes after </gpx>. CancellationException
+        // is rethrown to keep structured concurrency intact.
+        override suspend fun exportTo(uri: Uri): Long? =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    application.contentResolver
+                        .openOutputStream(uri, "wt")
+                        ?.use { output -> trackLog.exportGpx(output) }
+                }.getOrElse { e ->
+                    if (e is CancellationException) throw e
+                    Log.e(TAG, "track-log export failed", e)
+                    null
                 }
+            }
 
-            override suspend fun clearHistory(): Boolean = trackLog.clearHistory()
-        }
-}
+        override suspend fun clearHistory(): Boolean = trackLog.clearHistory()
+    }

@@ -1,7 +1,7 @@
 package io.github.seijikohara.femto.ui.home.components
 
 import android.content.Context
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import io.github.seijikohara.femto.data.routing.TurnKind
 import io.github.seijikohara.femto.ui.home.TurnManeuver
@@ -14,7 +14,6 @@ import kotlin.test.assertEquals
 
 /** The turn card's line of text for every manoeuvre, in English whatever the device's language. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class TurnTextTest {
     @get:Rule
     val rule = createComposeRule()

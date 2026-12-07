@@ -17,7 +17,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -34,6 +34,8 @@ import com.composables.icons.lucide.FolderOpen
 import com.composables.icons.lucide.Lucide
 import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.calendar.CalendarInfo
+import io.github.seijikohara.femto.ui.common.DialogButton
+import io.github.seijikohara.femto.ui.common.MessageDialog
 import io.github.seijikohara.femto.ui.musicsources.MusicSourcesSwitch
 import io.github.seijikohara.femto.ui.settings.SettingsAction
 import io.github.seijikohara.femto.ui.settings.SettingsUiState
@@ -57,21 +59,21 @@ internal fun PanelsSection(
         item { shapes ->
             SwitchRow(
                 title = stringResource(R.string.settings_group_panel_calendar),
-                checked = uiState.showCalendar,
+                checked = uiState.display.showCalendar,
                 onCheckedChange = { onAction(SettingsAction.SetShowCalendar(it)) },
                 shapes = shapes,
             )
         }
-        animatedItem(visible = uiState.showCalendar) { shapes ->
+        animatedItem(visible = uiState.display.showCalendar) { shapes ->
             SwitchRow(
                 title = stringResource(R.string.settings_group_panel_calendar_date_only),
-                checked = uiState.calendarDateOnly,
+                checked = uiState.display.calendarDateOnly,
                 onCheckedChange = { onAction(SettingsAction.SetCalendarDateOnly(it)) },
                 shapes = shapes,
                 summary = stringResource(R.string.settings_panel_calendar_date_only_desc),
             )
         }
-        animatedItem(visible = uiState.showCalendar) { shapes ->
+        animatedItem(visible = uiState.display.showCalendar) { shapes ->
             MultiSelectRow(
                 title = stringResource(R.string.settings_visible_calendars),
                 summary = visibleCalendarsSummary(
@@ -90,7 +92,7 @@ internal fun PanelsSection(
         item { shapes ->
             SwitchRow(
                 title = stringResource(R.string.settings_group_panel_weather),
-                checked = uiState.showWeather,
+                checked = uiState.display.showWeather,
                 onCheckedChange = { onAction(SettingsAction.SetShowWeather(it)) },
                 shapes = shapes,
             )
@@ -98,7 +100,7 @@ internal fun PanelsSection(
         item { shapes ->
             SwitchRow(
                 title = stringResource(R.string.settings_group_panel_music),
-                checked = uiState.showMusic,
+                checked = uiState.display.showMusic,
                 onCheckedChange = { onAction(SettingsAction.SetShowMusic(it)) },
                 shapes = shapes,
             )
@@ -118,7 +120,7 @@ internal fun PanelsSection(
         item { shapes ->
             SwitchRow(
                 title = stringResource(R.string.settings_group_panel_music_spectrum),
-                checked = uiState.musicSpectrum,
+                checked = uiState.display.musicSpectrum,
                 onCheckedChange = { onAction(SettingsAction.SetMusicSpectrum(it)) },
                 shapes = shapes,
                 summary = stringResource(R.string.settings_panel_music_spectrum_desc),
@@ -127,7 +129,7 @@ internal fun PanelsSection(
         item { shapes ->
             SwitchRow(
                 title = stringResource(R.string.settings_group_panel_music_album),
-                checked = uiState.musicShowAlbum,
+                checked = uiState.display.musicShowAlbum,
                 onCheckedChange = { onAction(SettingsAction.SetMusicShowAlbum(it)) },
                 shapes = shapes,
                 summary = stringResource(R.string.settings_panel_music_album_desc),
@@ -136,7 +138,7 @@ internal fun PanelsSection(
         item { shapes ->
             SwitchRow(
                 title = stringResource(R.string.settings_group_panel_music_art),
-                checked = uiState.musicShowArt,
+                checked = uiState.display.musicShowArt,
                 onCheckedChange = { onAction(SettingsAction.SetMusicShowArt(it)) },
                 shapes = shapes,
                 summary = stringResource(R.string.settings_panel_music_art_desc),
@@ -206,25 +208,16 @@ private fun VideoPictureGateRow(
         modifier = modifier,
     )
     if (confirming) {
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text(stringResource(R.string.settings_video_show_picture_confirm_title)) },
-            text = { Text(stringResource(R.string.settings_video_show_picture_confirm_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirming = false
-                        onAction(SettingsAction.SetVideoHidePicture(false))
-                    },
-                ) {
-                    Text(stringResource(R.string.settings_video_show_picture_confirm))
-                }
+        MessageDialog(
+            title = stringResource(R.string.settings_video_show_picture_confirm_title),
+            text = stringResource(R.string.settings_video_show_picture_confirm_message),
+            confirmLabel = stringResource(R.string.settings_video_show_picture_confirm),
+            onConfirm = {
+                confirming = false
+                onAction(SettingsAction.SetVideoHidePicture(false))
             },
-            dismissButton = {
-                TextButton(onClick = { confirming = false }) {
-                    Text(stringResource(R.string.settings_cancel))
-                }
-            },
+            onDismiss = { confirming = false },
+            dismissLabel = stringResource(R.string.settings_cancel),
         )
     }
 }
@@ -253,7 +246,7 @@ private fun visibleCalendarsSummary(
 
         else -> {
             val shown = calendars.count { it.id !in hiddenIds }
-            stringResource(R.string.settings_visible_calendars_count, shown, calendars.size)
+            pluralStringResource(R.plurals.settings_visible_calendars_count, shown, shown, calendars.size)
         }
     }
 
@@ -317,15 +310,13 @@ private fun MultiSelectDialog(
             !hasCalendarAccess -> {
                 Column {
                     Text(stringResource(R.string.settings_visible_calendars_none))
-                    TextButton(
+                    DialogButton(
+                        label = stringResource(R.string.settings_open_system_settings),
                         onClick = {
                             onOpenAppSettings()
                             onDismiss()
                         },
-                        modifier = Modifier.heightIn(min = FemtoDimens.MinTouchTarget),
-                    ) {
-                        Text(stringResource(R.string.settings_open_system_settings))
-                    }
+                    )
                 }
             }
 
@@ -370,6 +361,6 @@ private fun MultiSelectDialog(
         }
     },
     confirmButton = {
-        TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_dialog_close)) }
+        DialogButton(label = stringResource(R.string.settings_dialog_close), onClick = onDismiss)
     },
 )

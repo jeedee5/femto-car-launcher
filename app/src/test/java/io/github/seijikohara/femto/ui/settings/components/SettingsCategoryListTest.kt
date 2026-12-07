@@ -13,9 +13,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.seijikohara.femto.R
+import io.github.seijikohara.femto.testfixtures.DashboardGeometries
+import io.github.seijikohara.femto.testfixtures.SettingsForCapture
 import io.github.seijikohara.femto.testfixtures.routingOfferedSettingsState
 import io.github.seijikohara.femto.ui.settings.SettingsCategoryId
-import io.github.seijikohara.femto.ui.settings.SettingsScreen
 import io.github.seijikohara.femto.ui.settings.SettingsUiState
 import io.github.seijikohara.femto.ui.settings.visibleSettingsCategories
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
@@ -38,7 +39,7 @@ import kotlin.test.assertEquals
  * pane alike.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], qualifiers = "w853dp-h512dp-mdpi")
+@Config(qualifiers = DashboardGeometries.HEAD_UNIT_853X512)
 class SettingsCategoryListTest {
     @get:Rule
     val rule = createComposeRule()
@@ -106,6 +107,7 @@ class SettingsCategoryListTest {
         }
 
         assertEquals(SettingsCategoryId.entries.toList(), selected)
+        rule.waitForIdle()
     }
 
     @Test
@@ -157,24 +159,7 @@ class SettingsCategoryListTest {
     @Test
     fun `a selected Navigation that stops showing gives way to the first category`() {
         var uiState by mutableStateOf(routingOffered)
-        rule.setContent {
-            FemtoTheme {
-                SettingsScreen(
-                    uiState = uiState,
-                    onAction = {},
-                    onBack = {},
-                    onOpenNotificationAccess = {},
-                    onOpenSystemSettings = {},
-                    onOpenFontPicker = {},
-                    onOpenOfflineRegions = {},
-                    onOpenRoutingData = {},
-                    onOpenDiagnostics = {},
-                    onOpenLicenses = {},
-                    onOpenDocument = {},
-                    initialCategory = SettingsCategoryId.NAVIGATION,
-                )
-            }
-        }
+        rule.setContent { SettingsForCapture(initialCategory = SettingsCategoryId.NAVIGATION, uiState = uiState) }
         rule.onNodeWithText("Reroute automatically").assertExists()
 
         uiState = SettingsUiState.Initial

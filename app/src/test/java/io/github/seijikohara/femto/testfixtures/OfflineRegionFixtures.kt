@@ -9,10 +9,15 @@ import io.github.seijikohara.femto.data.map.offline.RegionDownload
 import io.github.seijikohara.femto.data.map.offline.RegionDownloadFailure
 import io.github.seijikohara.femto.data.map.offline.RegionDownloadPhase
 import io.github.seijikohara.femto.data.map.offline.RegionPolygon
+import io.github.seijikohara.femto.data.map.offline.SHORTBREAD_SUFFIX
 import io.github.seijikohara.femto.data.map.offline.SavedRegion
 import io.github.seijikohara.femto.data.map.offline.SavedRegionRecord
 import io.github.seijikohara.femto.data.map.offline.regionCatalogOrNull
 import io.github.seijikohara.femto.data.map.offline.shortbreadSizesOrNull
+import io.github.seijikohara.femto.ui.offlinemap.RegionPickerUiState
+import io.github.seijikohara.femto.ui.offlinemap.RegionRow
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.util.Locale
 
 private object OfflineRegionResources
@@ -32,6 +37,12 @@ internal fun sampleShortbreadSizes(): Map<String, Long> =
 /** The catalogue built from the two sample files under `app/src/test/resources/offlinemap/regions/`. */
 internal fun sampleRegionCatalog(): RegionCatalog =
     requireNotNull(regionCatalogOrNull(index = sampleRegionIndex().inputStream(), sizes = sampleShortbreadSizes()))
+
+/**
+ * Return the cached region index inside [folder]; call it once a test runs, because the rule creates its folder only
+ * then.
+ */
+internal fun regionIndexCache(folder: TemporaryFolder): File = File(folder.root, "cache/offline_map/index-v1.json")
 
 /** Return the region [id], which the catalogue must hold. */
 internal fun RegionCatalog.region(id: String): CatalogRegion = requireNotNull(regionOrNull(id)) { "No region $id" }
@@ -79,7 +90,7 @@ internal fun catalogRegion(
         id = id,
         parentId = parentId,
         name = name,
-        fileUrl = "$REGION_HOST_PREFIX$id-shortbread-1.0.mbtiles",
+        fileUrl = "$REGION_HOST_PREFIX$id$SHORTBREAD_SUFFIX",
         approxBytes = approxBytes,
         polygon = RegionPolygon(emptyList()),
     )
@@ -115,5 +126,23 @@ internal fun regionDownload(
         phase = phase,
         failure = failure,
     )
+
+/** Build a picker row as the sheet lists it. */
+internal fun regionRow(
+    id: String,
+    name: String,
+    approxBytes: Long? = null,
+    hasChildren: Boolean = false,
+    saved: Boolean = false,
+    whole: Boolean = false,
+): RegionRow = RegionRow(id, name, approxBytes, hasChildren, saved, whole)
+
+/** Build one level of the picker; the root has no [parentName]. */
+internal fun pickerLevel(
+    rows: List<RegionRow>,
+    suggestion: RegionRow? = null,
+    parentName: String? = null,
+    pendingId: String? = null,
+): RegionPickerUiState.Level = RegionPickerUiState.Level(parentName, suggestion, rows, pendingId)
 
 private const val SAVED_AT_EPOCH_MS = 1_763_500_000_000L

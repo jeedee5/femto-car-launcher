@@ -1,10 +1,15 @@
 package io.github.seijikohara.femto.data.map.offline
 
+import io.github.seijikohara.femto.testfixtures.OfflineTileFixtures
 import io.github.seijikohara.femto.testfixtures.offlineTileResource
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import kotlin.coroutines.coroutineContext
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -29,8 +34,10 @@ class TileConversionBenchmarkTest {
         }
     }
 
+    private val fixture = OfflineTileFixtures.single { it.name == "shikoku-10-886-409" }
+
     private fun sample(name: String = "a") =
-        BenchmarkSample(name, 10, offlineTileResource("shikoku-10-886-409.sb.mvt.gz"))
+        BenchmarkSample(name, fixture.zoom, offlineTileResource("${fixture.name}.sb.mvt.gz"))
 
     @Test
     fun `each sample reports its first run and the warm percentiles`() =
@@ -96,7 +103,7 @@ class TileConversionBenchmarkTest {
             val outcome = runTileConversionBenchmark(listOf(sample()), cores = 1, elapsedRealtimeMs = { 0L })
             val row = assertIs<TileBenchmarkOutcome.Measured>(outcome).rows.single()
             assertEquals(8508, row.rawBytes)
-            assertEquals(150, row.features)
+            assertEquals(fixture.featureCount, row.features)
             assertTrue(row.outputBytes > 0)
         }
 
@@ -111,12 +118,6 @@ class TileConversionBenchmarkTest {
                     convert = { _, _ -> null },
                 )
             assertEquals(TileBenchmarkOutcome.Failed("a"), outcome)
-        }
-
-    @Test
-    fun `no samples means no outcome`() =
-        runTest {
-            assertNull(runTileConversionBenchmark(emptyList(), cores = 1, elapsedRealtimeMs = { 0L }))
         }
 
     @Test
@@ -148,14 +149,6 @@ class TileConversionBenchmarkTest {
         assertEquals("kanto-14-14553-6450", sample?.name)
         assertEquals(14, sample?.zoom)
         assertNull(benchmarkSampleOrNull("NOTICE.txt", byteArrayOf(1)))
-    }
-
-    @Test
-    fun `the latest outcome replaces the previous one`() {
-        val second = TileBenchmarkOutcome.Failed("y")
-        TileBenchmarkResults.record(TileBenchmarkOutcome.Failed("x"))
-        TileBenchmarkResults.record(second)
-        assertEquals(second, TileBenchmarkResults.latestOrNull())
     }
 
     @Test
@@ -208,6 +201,35 @@ class TileConversionBenchmarkTest {
             assertTrue(job.isCancelled)
             assertEquals(TileBenchmarkOutcome.Aborted("interrupted"), TileBenchmarkResults.latestOrNull())
         }
+
+    // Real threads: the read blocks on the IO dispatcher while the caller, on another dispatcher, is cancelled.
+    @Test
+    fun `a cancel during the sample read keeps the samples it read`() {
+        TileBenchmarkResults.record(TileBenchmarkOutcome.Failed("stale"))
+        runBlocking {
+            val reading = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val job =
+                launch(Dispatchers.Default) {
+                    runAndRecordTileBenchmark(
+                        loadSamples = {
+                            readTileBenchmarkSamples {
+                                reading.complete(Unit)
+                                release.await()
+                                emptyList()
+                            }
+                        },
+                        cores = 1,
+                        elapsedRealtimeMs = { 0L },
+                    )
+                }
+            reading.await()
+            job.cancel()
+            release.countDown()
+            job.join()
+        }
+        assertEquals(TileBenchmarkOutcome.Aborted("no samples"), TileBenchmarkResults.latestOrNull())
+    }
 
     @Test
     fun `an error during the run records its name and does not escape`() =

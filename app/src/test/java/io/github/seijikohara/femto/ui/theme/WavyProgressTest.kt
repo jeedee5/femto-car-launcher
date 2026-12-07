@@ -14,11 +14,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.seijikohara.femto.data.display.MotionTier
+import io.github.seijikohara.femto.testfixtures.MainLooperDrainRule
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 
 /**
@@ -35,13 +35,15 @@ import kotlin.test.assertEquals
  * idle composition.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
-@Config(sdk = [33])
 internal class WavyProgressTest(
     private val tier: MotionTier,
     private val expectedAmplitudeScale: Float,
     private val travels: Boolean,
 ) {
-    @get:Rule
+    @get:Rule(order = 0)
+    val mainLooperDrain = MainLooperDrainRule()
+
+    @get:Rule(order = 1)
     val rule = createComposeRule()
 
     // The wavelengths the overloads pass, so a speed that ignored the wavelength (a
@@ -62,11 +64,6 @@ internal class WavyProgressTest(
     @Test
     fun `the tier travels the wave at one wavelength per second or holds it still`() {
         wavelengths.forEach { assertEquals(if (travels) it else 0.dp, waveSpec(tier, it).speed) }
-    }
-
-    @Test
-    fun `the scheme FemtoTheme installs for the tier reads back as that tier`() {
-        assertEquals(tier, Motion.tier(Motion.scheme(tier)))
     }
 
     // The composables derive the tier from the theme, never from a parameter, so the

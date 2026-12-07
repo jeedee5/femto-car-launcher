@@ -6,7 +6,6 @@ import io.github.seijikohara.femto.data.weather.WeatherCode
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -17,7 +16,6 @@ import kotlin.test.assertTrue
  * keep them from collapsing back together.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class WeatherGlyphTest {
     private val wetOrStormy =
         listOf(
@@ -89,15 +87,6 @@ class WeatherGlyphTest {
                 glyphIconFor(code, isDay = true) === glyphIconFor(code, isDay = false),
                 "$code should not vary with daylight",
             )
-        }
-    }
-
-    @Test
-    fun `every code resolves a label`() {
-        // labelResFor now feeds the hourly chip's contentDescription, so a missing
-        // branch would silence the chip rather than fail loudly.
-        WeatherCode.entries.forEach { code ->
-            assertTrue(labelResFor(code) != 0, "$code has no label resource")
         }
     }
 

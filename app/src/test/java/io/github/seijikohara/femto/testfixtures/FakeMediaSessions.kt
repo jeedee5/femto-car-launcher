@@ -1,6 +1,5 @@
 package io.github.seijikohara.femto.testfixtures
 
-import android.content.ComponentName
 import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -10,7 +9,7 @@ import android.media.session.PlaybackState
 import android.os.Binder
 import android.provider.Settings
 import io.github.seijikohara.femto.data.music.ENABLED_NOTIFICATION_LISTENERS
-import io.github.seijikohara.femto.data.music.MusicSessionListenerService
+import io.github.seijikohara.femto.data.music.musicListenerComponent
 import org.robolectric.Shadows.shadowOf
 import java.lang.reflect.Proxy
 
@@ -22,7 +21,7 @@ internal fun grantNotificationListenerAccess(context: Context) {
     Settings.Secure.putString(
         context.contentResolver,
         ENABLED_NOTIFICATION_LISTENERS,
-        ComponentName(context, MusicSessionListenerService::class.java).flattenToString(),
+        musicListenerComponent(context).flattenToString(),
     )
 }
 
@@ -39,7 +38,7 @@ internal fun MediaSessionManager.addFakeSession(
     context: Context,
     packageName: String,
     state: Int,
-    metadata: MediaMetadata? = fakeMediaMetadata(title = "Headlights"),
+    metadata: MediaMetadata? = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
 ): MediaController =
     fakeMediaController(context, packageName).also { controller ->
         shadowOf(controller).setPackageName(packageName)

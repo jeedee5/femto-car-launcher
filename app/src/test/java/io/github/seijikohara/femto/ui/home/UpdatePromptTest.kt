@@ -15,13 +15,10 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import io.github.seijikohara.femto.R
+import io.github.seijikohara.femto.testfixtures.DashboardGeometries
 import io.github.seijikohara.femto.testfixtures.FakeLifecycleOwner
 import io.github.seijikohara.femto.testfixtures.fakeUpdateManifest
-import io.github.seijikohara.femto.ui.home.components.GlassConfig
-import io.github.seijikohara.femto.ui.home.components.MapConfig
-import io.github.seijikohara.femto.ui.home.components.PanelVisibility
-import io.github.seijikohara.femto.ui.locale.SpeedUnit
-import io.github.seijikohara.femto.ui.locale.TemperatureUnit
+import io.github.seijikohara.femto.ui.home.components.PreviewDashboardSettings
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import org.junit.Rule
@@ -45,7 +42,7 @@ import kotlin.test.assertEquals
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [33], qualifiers = "w853dp-h512dp-mdpi")
+@Config(qualifiers = DashboardGeometries.HEAD_UNIT_853X512)
 class UpdatePromptTest {
     @get:Rule
     val rule = createComposeRule()
@@ -161,13 +158,7 @@ class UpdatePromptTest {
                 FemtoTheme {
                     HomeScreen(
                         uiState = HomeUiState.Initial,
-                        is24Hour = true,
-                        showClockSeconds = true,
-                        speedUnit = SpeedUnit.KILOMETERS_PER_HOUR,
-                        temperatureUnit = TemperatureUnit.CELSIUS,
-                        mapConfig = MapConfig(),
-                        panels = PanelVisibility(),
-                        glassConfig = GlassConfig(),
+                        settings = PreviewDashboardSettings,
                         onAction = { actions += it },
                         updatePrompt = UPDATE,
                         sheetOpen = sheetOpen,

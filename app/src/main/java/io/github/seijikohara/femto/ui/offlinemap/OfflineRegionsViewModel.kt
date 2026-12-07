@@ -4,19 +4,21 @@ import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.seijikohara.femto.data.common.WhileUiSubscribed
 import io.github.seijikohara.femto.data.display.DisplayPreferences
 import io.github.seijikohara.femto.data.display.DisplaySettingsStore
 import io.github.seijikohara.femto.data.location.LocationGraph
 import io.github.seijikohara.femto.data.map.offline.CatalogRegion
 import io.github.seijikohara.femto.data.map.offline.OfflineRegionRepository
-import io.github.seijikohara.femto.data.map.offline.OfflineRegionsState
+import io.github.seijikohara.femto.data.map.offline.OfflineRegionsPort
 import io.github.seijikohara.femto.data.map.offline.OfflineStorageLimit
 import io.github.seijikohara.femto.data.map.offline.RegionCatalog
 import io.github.seijikohara.femto.data.map.offline.RegionCatalogResult
 import io.github.seijikohara.femto.data.map.offline.RegionOffer
 import io.github.seijikohara.femto.data.map.offline.RegionOffer.Unavailable.Reason
+import io.github.seijikohara.femto.ui.common.application
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,32 +34,6 @@ import kotlin.time.Duration.Companion.seconds
 
 // The dashboard keeps the location flow hot, so a known fix arrives at once; without one the picker opens unsuggested.
 private val PositionTimeout = 2.seconds
-
-/**
- * Narrow port for the saved-regions repository the sheet drives. The factory binds it to
- * [OfflineRegionRepository]; tests substitute an in-memory fake. [start], [resume] and [cancel] return before the
- * state changes: the sheet follows [state], never a value read right after one of them.
- */
-internal interface OfflineRegionsPort {
-    val state: StateFlow<OfflineRegionsState>
-
-    suspend fun load()
-
-    suspend fun catalog(
-        longitude: Double?,
-        latitude: Double?,
-    ): RegionCatalogResult
-
-    suspend fun offer(region: CatalogRegion): RegionOffer
-
-    fun start(offer: RegionOffer.Ready)
-
-    fun resume()
-
-    fun cancel()
-
-    suspend fun delete(regionId: String)
-}
 
 /**
  * Binds the saved-regions repository to the sheet. The repository holds the saved regions and the one download, so
@@ -367,48 +343,20 @@ private fun RegionOffer.dialogOrNull(): OfflineRegionsDialog? =
         }
     }
 
-internal class OfflineRegionsViewModelFactory(
-    private val application: Application,
-) : ViewModelProvider.Factory {
-    // The repository is created here, when the sheet first opens, never on the launch path.
-    override fun <T : ViewModel> create(
-        modelClass: Class<T>,
-        extras: CreationExtras,
-    ): T {
-        @Suppress("UNCHECKED_CAST")
-        return OfflineRegionsViewModel(
-            port = OfflineRegionRepository.get(application).asPort(),
-            displayPreferences = DisplayPreferences(application),
-            position = { latestPositionOrNull() },
-        ) as T
-    }
-
-    // The latest fix the shared pipeline holds; the picker never asks for the location permission.
-    private suspend fun latestPositionOrNull(): Pair<Double, Double>? =
-        withTimeoutOrNull(PositionTimeout) { LocationGraph.get(application).locationFlow().first() }
-            ?.let { it.longitude to it.latitude }
-
-    private fun OfflineRegionRepository.asPort(): OfflineRegionsPort {
-        val repository = this
-        return object : OfflineRegionsPort {
-            override val state: StateFlow<OfflineRegionsState> = repository.state
-
-            override suspend fun load() = repository.load()
-
-            override suspend fun catalog(
-                longitude: Double?,
-                latitude: Double?,
-            ): RegionCatalogResult = repository.catalog(longitude, latitude)
-
-            override suspend fun offer(region: CatalogRegion): RegionOffer = repository.offer(region)
-
-            override fun start(offer: RegionOffer.Ready) = repository.start(offer)
-
-            override fun resume() = repository.resume()
-
-            override fun cancel() = repository.cancel()
-
-            override suspend fun delete(regionId: String) = repository.delete(regionId)
+internal val OfflineRegionsViewModelFactory: ViewModelProvider.Factory =
+    viewModelFactory {
+        // The repository is created here, when the sheet first opens, never on the launch path.
+        initializer {
+            val application = application()
+            OfflineRegionsViewModel(
+                port = OfflineRegionRepository.get(application),
+                displayPreferences = DisplayPreferences(application),
+                position = { latestPositionOrNull(application) },
+            )
         }
     }
-}
+
+// The latest fix the shared pipeline holds; the picker never asks for the location permission.
+private suspend fun latestPositionOrNull(application: Application): Pair<Double, Double>? =
+    withTimeoutOrNull(PositionTimeout) { LocationGraph.get(application).locationFlow().first() }
+        ?.let { it.longitude to it.latitude }

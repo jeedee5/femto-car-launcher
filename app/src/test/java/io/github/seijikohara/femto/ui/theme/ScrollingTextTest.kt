@@ -1,17 +1,15 @@
 package io.github.seijikohara.femto.ui.theme
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
+import io.github.seijikohara.femto.testfixtures.textLayoutOrNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
@@ -30,7 +28,6 @@ import kotlin.test.assertNotNull
  * the clock to capture it.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class ScrollingTextTest {
     @get:Rule
     val rule = createComposeRule()
@@ -69,12 +66,7 @@ class ScrollingTextTest {
 
     private fun layoutOfSample(): TextLayoutResult {
         val node = rule.onNodeWithText(SAMPLE).fetchSemanticsNode()
-        val layouts = mutableListOf<TextLayoutResult>()
-        node.config
-            .getOrNull(SemanticsActions.GetTextLayoutResult)
-            ?.action
-            ?.invoke(layouts)
-        return assertNotNull(layouts.firstOrNull(), "no text layout")
+        return assertNotNull(node.textLayoutOrNull(), "no text layout")
     }
 
     private companion object {

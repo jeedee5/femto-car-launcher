@@ -1,10 +1,14 @@
 package io.github.seijikohara.femto.data.music
 
+import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.PlaybackState
+import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
+import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.testfixtures.FAKE_MUSIC_PACKAGE
 import io.github.seijikohara.femto.testfixtures.FAKE_OWN_PACKAGE
+import io.github.seijikohara.femto.testfixtures.FAKE_TRACK_TITLE
 import io.github.seijikohara.femto.testfixtures.FakeLastPlayedStore
 import io.github.seijikohara.femto.testfixtures.FakeMediaApps
 import io.github.seijikohara.femto.testfixtures.fakeLastPlayedKeeper
@@ -21,7 +25,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
@@ -31,7 +34,6 @@ import kotlin.test.assertNull
  * session, and pass through the same recorder the repository's session flow runs.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class LastPlayedTest {
     private val store = FakeLastPlayedStore()
     private val apps = FakeMediaApps()
@@ -51,7 +53,15 @@ class LastPlayedTest {
         fakePlaybackState(state, positionMs = positionMs).let { playback ->
             SessionsReading(
                 hasPermission = true,
-                nowPlaying = nowPlayingOf(metadata, playback, packageName, fallbackTitle = { "Now playing" }),
+                nowPlaying =
+                    nowPlayingOf(
+                        metadata,
+                        playback,
+                        packageName,
+                        fallbackTitle = {
+                            ApplicationProvider.getApplicationContext<Context>().getString(R.string.music_now_playing)
+                        },
+                    ),
                 playing = lastPlayedTrackOrNull(packageName, playback, metadata),
             )
         }
@@ -155,7 +165,7 @@ class LastPlayedTest {
             lastPlayedTrackOrNull(
                 FAKE_MUSIC_PACKAGE,
                 fakePlaybackState(PlaybackState.STATE_PLAYING),
-                fakeMediaMetadata(title = "Headlights", artist = " "),
+                fakeMediaMetadata(title = FAKE_TRACK_TITLE, artist = " "),
             )?.artist,
         )
 

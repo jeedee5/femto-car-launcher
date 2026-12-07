@@ -1,7 +1,7 @@
 package io.github.seijikohara.femto.ui.home.components
 
 import android.location.Location
-import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +20,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -34,13 +33,12 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MapPinOff
 import io.github.seijikohara.femto.R
-import io.github.seijikohara.femto.data.location.isFresh
-import io.github.seijikohara.femto.data.routing.OnLinePoint
 import io.github.seijikohara.femto.data.routing.RoutePoint
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoIcon
+import io.github.seijikohara.femto.ui.theme.FemtoTheme
+import io.github.seijikohara.femto.ui.theme.PreviewLightDark
 import io.github.seijikohara.femto.ui.theme.attributionCredit
-import kotlinx.coroutines.delay
 
 /**
  * Map tile surface + permission fallback. Renders via [WebMapView], a
@@ -66,19 +64,10 @@ internal fun MapPanel(
     // bottom-hosted dock instead of sitting under its nav buttons. 0 when the dock
     // hosts another edge (see DashboardScaffold's attributionBottomInset).
     attributionBottomInset: Dp = 0.dp,
-    // The route line the OSM map draws, in travel order; null draws none.
-    routeLine: List<RoutePoint>? = null,
-    // The other routes on the open choice card, drawn thin under the route.
-    alternativeLines: List<List<RoutePoint>> = emptyList(),
-    // Where the live map draws the vehicle instead of at the fix: the point of
-    // the route line it drives along, stamped with its fix; null draws it at
-    // the fix.
-    vehiclePosition: OnLinePoint? = null,
+    route: MapRouteLayer = MapRouteLayer(),
     // A point picked by a long press on the OSM map; null ignores long presses.
     onLongPress: ((RoutePoint) -> Unit)? = null,
-    // The route overview the OSM map shows while the choice card is open, and
-    // whether the page reports it shown; null shows none.
-    routeOverview: RouteOverviewRequest? = null,
+    // Whether the page reports the route's overview shown (see WebMapView).
     onOverviewChange: (Boolean) -> Unit = {},
     // Whether the map on screen can be asked for an overview (see WebMapView).
     // Never reported by a [mapSurface] or without a fix: neither can show one.
@@ -113,17 +102,18 @@ internal fun MapPanel(
                 onBearingChange = onBearingChange,
                 onOpenLicenses = onOpenLicenses,
                 attributionBottomInset = attributionBottomInset,
-                routeLine = routeLine,
-                alternativeLines = alternativeLines,
-                vehiclePosition = vehiclePosition,
+                route = route,
                 onLongPress = onLongPress,
-                routeOverview = routeOverview,
                 onOverviewChange = onOverviewChange,
                 onTakesOverviewChange = onTakesOverviewChange,
             )
         } else {
             ExposedMapRegion(mapConfig = mapConfig) {
-                Fallback()
+                MapNotice(
+                    titleRes = R.string.map_unavailable,
+                    hintRes = R.string.map_permission_cta,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
     }
@@ -206,7 +196,7 @@ internal fun Attribution(
 ) {
     // The OSM tile credit (OpenStreetMap / OpenMapTiles / OpenFreeMap). The host
     // renders this overlay only for the OSM backend, whose web page hides its own
-    // attribution control (see showsNativeAttribution in WebMapView.kt); Google
+    // attribution control (see showsNativeAttribution in MapScheme.kt); Google
     // Maps carries its own in-WebView attribution instead. Append the terrain
     // provider's required credit when that LIVE layer is active (its licence mandates
     // attribution).
@@ -252,48 +242,59 @@ internal fun Attribution(
     }
 }
 
-/**
- * Re-evaluate [location] freshness on a 1 s tick so the marker can grey out when
- * fixes stop arriving (a tunnel): the location flow forwards each fix verbatim
- * and never emits null on signal loss, so a stale fix would otherwise read as
- * live forever. A new fix restarts the tick (the key changes) and re-greens the
- * marker. Once stale, the loop stops — nothing changes until the next fix.
- */
+// The notice of a map region with nothing to show: the no-location placeholder here and
+// the live-map failure notice (WebMapView), both centred by [ExposedMapRegion]. [reason]
+// is an optional debugging line under the hint.
 @Composable
-internal fun rememberLocationFresh(location: Location): Boolean =
-    produceState(initialValue = true, location) {
-        while (true) {
-            value = location.isFresh(SystemClock.elapsedRealtimeNanos())
-            if (!value) break
-            delay(1_000L)
-        }
-    }.value
-
-@Composable
-internal fun Fallback(modifier: Modifier = Modifier) =
-    Column(
-        modifier = modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        FemtoIcon(
-            imageVector = Lucide.MapPinOff,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(40.dp),
-        )
+internal fun MapNotice(
+    @StringRes titleRes: Int,
+    @StringRes hintRes: Int,
+    modifier: Modifier = Modifier,
+    reason: String? = null,
+) = Column(
+    modifier = modifier.padding(32.dp),
+    verticalArrangement = Arrangement.Center,
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    FemtoIcon(
+        imageVector = Lucide.MapPinOff,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(40.dp),
+    )
+    Text(
+        text = stringResource(titleRes),
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(top = 8.dp),
+    )
+    Text(
+        text = stringResource(hintRes),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+    if (reason != null) {
         Text(
-            text = stringResource(R.string.map_unavailable),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Text(
-            text = stringResource(R.string.map_permission_cta),
+            text = reason,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 4.dp),
         )
     }
+}
+
+@PreviewLightDark
+@Composable
+private fun MapNoticePreview() {
+    FemtoTheme {
+        MapNotice(
+            titleRes = R.string.map_live_renderer_gone,
+            hintRes = R.string.map_live_renderer_gone_hint,
+            reason = "renderer crashed",
+        )
+    }
+}

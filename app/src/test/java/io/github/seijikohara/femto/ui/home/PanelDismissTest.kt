@@ -1,28 +1,26 @@
 package io.github.seijikohara.femto.ui.home
 
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
-import io.github.seijikohara.femto.data.music.MusicCardState
-import io.github.seijikohara.femto.testfixtures.fakeAddress
-import io.github.seijikohara.femto.testfixtures.fakeCalendarSnapshot
-import io.github.seijikohara.femto.testfixtures.fakeNowPlaying
-import io.github.seijikohara.femto.testfixtures.fakeSystemStatus
-import io.github.seijikohara.femto.testfixtures.fakeTripState
-import io.github.seijikohara.femto.testfixtures.fakeWeatherSnapshot
-import io.github.seijikohara.femto.ui.home.components.DashboardScaffold
-import io.github.seijikohara.femto.ui.home.components.GlassConfig
-import io.github.seijikohara.femto.ui.home.components.MapConfig
-import io.github.seijikohara.femto.ui.home.components.PanelVisibility
-import io.github.seijikohara.femto.ui.locale.SpeedUnit
-import io.github.seijikohara.femto.ui.locale.TemperatureUnit
+import io.github.seijikohara.femto.testfixtures.DashboardFixtures
+import io.github.seijikohara.femto.testfixtures.DashboardGeometries
+import io.github.seijikohara.femto.testfixtures.TestDashboard
+import io.github.seijikohara.femto.testfixtures.countOf
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import org.junit.Rule
 import org.junit.Test
@@ -41,28 +39,16 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [33], qualifiers = "w853dp-h512dp-mdpi")
+@Config(qualifiers = DashboardGeometries.HEAD_UNIT_853X512)
 class PanelDismissTest {
     @get:Rule
     val rule = createComposeRule()
 
-    private val actions = mutableListOf<HomeAction>()
-
-    private fun setDashboard() {
-        actions.clear()
-        rule.setContent {
+    private fun setDashboard(setContent: (@Composable () -> Unit) -> Unit = rule::setContent) {
+        setContent {
             FemtoTheme {
-                DashboardScaffold(
-                    uiState = State,
-                    is24Hour = true,
-                    showClockSeconds = true,
-                    speedUnit = SpeedUnit.KILOMETERS_PER_HOUR,
-                    temperatureUnit = TemperatureUnit.CELSIUS,
-                    mapConfig = MapConfig(),
-                    panels = PanelVisibility(),
-                    glassConfig = GlassConfig(),
-                    onAction = { actions += it },
-                    modifier = Modifier.fillMaxSize(),
+                TestDashboard(
+                    uiState = DashboardFixtures.state.copy(location = null),
                 )
             }
         }
@@ -115,6 +101,18 @@ class PanelDismissTest {
         rule.onNodeWithContentDescription("Collapse").assertDoesNotExist()
     }
 
+    // The flyover's collapse is a hand-built circle, not an IconButton, so its
+    // role is what makes TalkBack announce it as a button.
+    @Test
+    fun trip_panel_collapse_is_announced_as_a_button() {
+        setDashboard()
+        openTripPanel()
+
+        rule
+            .onNodeWithContentDescription("Collapse")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+    }
+
     @Test
     fun calendar_panel_dismisses_on_a_tap_beside_the_dock() {
         setDashboard()
@@ -163,29 +161,39 @@ class PanelDismissTest {
         assertNoOpenPanel()
     }
 
+    // The open panel is saved state (DashboardPanelsState.Saver): a rotation
+    // keeps the panel the driver opened.
     @Test
-    fun an_outside_tap_never_opens_maps_while_a_panel_is_open() {
+    fun an_open_panel_stays_open_when_the_activity_is_recreated() {
+        val restoration = StateRestorationTester(rule)
+        setDashboard(setContent = restoration::setContent)
+        openPanel("Open full-screen calendar")
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        rule.onNodeWithContentDescription("Collapse").assertIsDisplayed()
+    }
+
+    // An accessibility service can still activate a card's expand action under
+    // an open panel (the catcher over the cards takes touches only). The card's
+    // panel replaces the open one instead of stacking over it.
+    // Ends idle: a test that ends on an action leaves its transitions to the next test in the JVM.
+    @Test
+    fun a_card_panel_opened_under_an_open_panel_replaces_it() {
         setDashboard()
         openPanel("Open full-screen calendar")
 
-        tapBesideTheDock()
+        rule.onNodeWithContentDescription("Open full-screen weather").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
 
-        // The tap must dismiss, not fall through to the map's OpenMaps tap —
-        // launching an external app from a "close the panel" gesture is the
-        // failure this pins.
-        kotlin.test.assertTrue(actions.none { it is HomeAction.OpenMaps })
-    }
-
-    private companion object {
-        val State =
-            HomeUiState.Initial.copy(
-                location = null,
-                address = fakeAddress(),
-                weather = fakeWeatherSnapshot(),
-                calendar = fakeCalendarSnapshot(),
-                musicState = MusicCardState.Playing(fakeNowPlaying()),
-                systemStatus = fakeSystemStatus(),
-                tripState = fakeTripState(),
-            )
+        // One panel, and it is the weather panel: each panel's header names its own app.
+        kotlin.test.assertEquals(
+            Triple(1, 1, 0),
+            Triple(
+                rule.countOf(hasContentDescription("Collapse")),
+                rule.countOf(hasContentDescription("Open weather")),
+                rule.countOf(hasContentDescription("Open calendar")),
+            ),
+        )
     }
 }

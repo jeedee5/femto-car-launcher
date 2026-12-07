@@ -31,18 +31,19 @@ app/src/
 │   │       │   ├── <Area>UiState.kt  # data class + Action sealed (when stateful)
 │   │       │   ├── <Area>ViewModel.kt# StateFlow<UiState>; handles Action
 │   │       │   └── components/       # Area-private widgets
+│   │       ├── common/               # Widgets more than one area uses (sheet rows, dialogs, glass chrome, panel buttons)
 │   │       └── theme/                # FemtoTheme + tokens + PreviewLightDark
 │   └── res/                          # themes (values{,-night}/), strings (per-locale once locales are wired up), icon drawables, xml/
 ├── nightly/...                       # nightly-channel overrides: app_name string + badged ic_launcher_foreground; sample tiles (assets/offline-bench/) for the nightly tile conversion benchmark; the resource boolean `offline_regions_enabled` (`res/values/bools.xml`), which shows the Saved map regions row in the nightly build only
 ├── test/...                          # JVM unit tests (runTest + TestDispatcher)
-└── androidTest/...                   # Compose UI tests (createComposeRule)
+└── androidTest/...                   # Checks that need a device; Compose UI tests run under Robolectric in test/
 ```
 
 `webmap/` (top level) is the TypeScript source of the live map WebView page; Gradle builds it into `assets/web/` via the node-gradle plugin (`node {}` in `app/build.gradle.kts` is the wiring SSOT; nothing under `src/main/assets/web/` is committed). `gradle/libs.versions.toml` is the dependency catalog SSOT (webmap npm deps: `webmap/package.json` + lockfile).
 
 `docs/` (top level) is the Astro source of the project website (feature guide, install guide, legal pages rendered from the root `PRIVACY.md` / `TERMS.md`, and the dashboard screenshot catalog viewer (`docs/src/catalog/`, fed by `generateCatalog` through `pnpm run import-catalog`)). Its build output is never committed.
 
-`scripts/` (top level) holds maintainer scripts that regenerate committed data; each says in its header what it writes. `update-shortbread-regions.mjs` refreshes `app/src/main/assets/map/offline/shortbread-regions.json`, the list of regions the app offers for saving. `build-standard-map-styles.mjs` regenerates the Standard map scheme's `app/src/main/assets/map/standard-*.json` from the bundled bases and the palette it holds.
+`scripts/` (top level) holds maintainer scripts that regenerate committed data; each says in its header what it writes. `update-shortbread-regions.mjs` refreshes `app/src/main/assets/map/offline/shortbread-regions.json`, the list of regions the app offers for saving. `build-standard-map-styles.mjs` regenerates the Standard map scheme's `app/src/main/assets/map/standard-*.json` from the bundled bases and the palettes in `standard-map-styles.mjs`; CI fails when the committed styles differ from a fresh run.
 
 `brouter/` (top level) is the `:brouter` Gradle module: the BRouter routing engine, vendored unmodified; `brouter/README.md` names the upstream tag and how to update it.
 
@@ -88,7 +89,7 @@ Every `<uses-permission>` follows the procedure in `.claude/rules/permissions.md
 
 ### Suppression policy <a id="no-suppress"></a>
 
-Fix warnings, deprecations, and lint findings at the source (migrate the API, fix the code). Never `@Suppress` to silence them, never baseline entries, never Spotless `suppressLintsFor`. Mechanical compiler-required casts (`@Suppress("UNCHECKED_CAST")` in a `ViewModelProvider.Factory`) are not finding-suppressions.
+Fix warnings, deprecations, and lint findings at the source (migrate the API, fix the code). Kotlin compiler warnings fail the build in every `:app` compilation, test sources included (`allWarningsAsErrors` in `app/build.gradle.kts`). Never `@Suppress` to silence them, never baseline entries, never Spotless `suppressLintsFor`. Lint warnings fail `lint` and `lintNightlyRelease` (`warningsAsErrors`), except `OldTargetApi`, `AndroidGradlePluginVersion` and `NewerVersionAvailable`, which `app/build.gradle.kts` reports as informational: `targetSdk` stays 36 by decision, and the two version notices return with every upstream release and are cleared by the dependency updates. The two `@SuppressLint("SetJavaScriptEnabled")` annotations, on the map `WebView` and on the debug MapLibre activity, are sanctioned because the map page needs JavaScript and no fix at the source exists.
 
 ### SSOT / DRY <a id="ssot-dry"></a>
 
@@ -130,7 +131,7 @@ Every agent must read the matching rule file **before** editing files in its sco
 | `./gradlew spotlessCheck` | Format / lint check (Kotlin via ktlint, Gradle DSL, Markdown EOL) |
 | `./gradlew spotlessApply` | Auto-fix format violations in place |
 | `./gradlew versionCatalogUpdate` | Update `gradle/libs.versions.toml` to the latest stable versions (`nl.littlerobots.version-catalog-update`) |
-| `./gradlew :app:generateCatalog [-Pfemto.catalog.filter=<regex>]` | Render the dashboard screenshot catalog (960 images + `manifest.json`) into `app/build/outputs/catalog/` for the docs site; excluded from `test` |
+| `./gradlew :app:generateCatalog [-Pfemto.catalog.filter=<regex>]` | Render the dashboard screenshot catalog (the full matrix `CatalogMatrix.kt` defines, plus `manifest.json`) into `app/build/outputs/catalog/` for the docs site; excluded from `test` |
 | `pnpm --dir docs run check` | Docs site: `astro check`, `tsc`, oxfmt, oxlint, Vitest |
 | `pnpm --dir docs run build` | Docs site: static build + dist link check (`docs/dist/`) |
 

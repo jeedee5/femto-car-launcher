@@ -1,6 +1,5 @@
 package io.github.seijikohara.femto.ui.home.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,27 +12,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.Music
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
 import io.github.seijikohara.femto.R
-import io.github.seijikohara.femto.data.display.MotionTier
 import io.github.seijikohara.femto.data.music.LastPlayedTrack
 import io.github.seijikohara.femto.data.music.MusicCardState
 import io.github.seijikohara.femto.data.music.MusicCommand
 import io.github.seijikohara.femto.data.music.NowPlaying
 import io.github.seijikohara.femto.data.music.sourceLabel
+import io.github.seijikohara.femto.ui.common.GlassConfig
+import io.github.seijikohara.femto.ui.common.GlassSurface
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import io.github.seijikohara.femto.ui.theme.Motion
@@ -97,22 +92,19 @@ internal fun MusicCard(
     // a metadata-only, minimal card (album line dropped, art block dropped).
     showAlbum: Boolean = true,
     showArt: Boolean = true,
-    motionTier: MotionTier = MotionTier.STANDARD,
     // Scroll long title / artist / album to full length while the vehicle is
     // stationary; static ellipsis while moving (see MusicCardMeta.MetaLine).
     stationary: Boolean = false,
-) = Surface(
-    modifier = modifier.testTag(MUSIC_CARD_TAG).glassChrome(MaterialTheme.shapes.large, hazeState, glassConfig),
-    shape = MaterialTheme.shapes.large,
-    color = Color.Transparent,
-    contentColor = MaterialTheme.colorScheme.onSurface,
+) = GlassSurface(
+    hazeState = hazeState,
+    glassConfig = glassConfig,
+    modifier = modifier.testTag(MUSIC_CARD_TAG),
 ) {
     // The card dissolves when the kind of its state changes, and only then: a
     // new track or a play / pause stays in the Playing layer, whose art and
     // metadata dissolve on their own.
     Motion.ContentCrossfade(
         targetState = state,
-        tier = motionTier,
         label = "musicCardState",
         contentKey = { it::class },
     ) { shown ->
@@ -132,7 +124,6 @@ internal fun MusicCard(
                     onLaunchSource = onLaunchSource,
                     showAlbum = showAlbum,
                     showArt = showArt,
-                    motionTier = motionTier,
                     stationary = stationary,
                 )
             }
@@ -146,7 +137,6 @@ internal fun MusicCard(
                     spectrum,
                     showAlbum,
                     showArt,
-                    motionTier,
                     stationary,
                 )
             }
@@ -163,10 +153,13 @@ private fun PlayingState(
     spectrum: StateFlow<FloatArray?>?,
     showAlbum: Boolean,
     showArt: Boolean,
-    motionTier: MotionTier,
     stationary: Boolean,
 ) = MusicCardLayout(
-    openLabel = stringResource(R.string.music_open_source, sourceLabel(nowPlaying.packageName)),
+    openLabel =
+        stringResource(
+            R.string.music_open_source,
+            sourceLabel(nowPlaying.packageName) ?: stringResource(R.string.music_now_playing),
+        ),
     onOpen = { onLaunchSource(nowPlaying.packageName) },
     art =
         if (showArt) {
@@ -175,7 +168,6 @@ private fun PlayingState(
                     nowPlaying = nowPlaying,
                     onTap = onExpand,
                     modifier = artModifier,
-                    motionTier = motionTier,
                 )
             }
         } else {
@@ -183,19 +175,14 @@ private fun PlayingState(
         },
     meta = { metaModifier ->
         MusicMetaAndProgress(
-            source = sourceLabel(nowPlaying.packageName),
+            source = sourceLabel(nowPlaying.packageName) ?: stringResource(R.string.music_now_playing),
             sourceIcon = nowPlaying.sourceIcon,
             title = nowPlaying.title,
             artist = nowPlaying.artist,
             album = nowPlaying.album,
-            positionMs = nowPlaying.positionMs,
-            durationMs = nowPlaying.durationMs,
-            positionUpdateTimeMs = nowPlaying.positionUpdateTimeMs,
-            isPlaying = nowPlaying.isPlaying,
-            playbackSpeed = nowPlaying.playbackSpeed,
+            timeline = nowPlaying.timeline,
             showAlbum = showAlbum,
             onExpand = onExpand,
-            motionTier = motionTier,
             stationary = stationary,
             modifier = metaModifier,
         )

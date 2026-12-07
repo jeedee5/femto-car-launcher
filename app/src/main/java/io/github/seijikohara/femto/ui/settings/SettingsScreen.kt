@@ -20,9 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.seijikohara.femto.data.fonts.FontSlot
+import io.github.seijikohara.femto.R
+import io.github.seijikohara.femto.ui.common.ScreenHeader
 import io.github.seijikohara.femto.ui.settings.components.AppearanceSection
-import io.github.seijikohara.femto.ui.settings.components.Header
 import io.github.seijikohara.femto.ui.settings.components.LocationSection
 import io.github.seijikohara.femto.ui.settings.components.MapSection
 import io.github.seijikohara.femto.ui.settings.components.NavigationSection
@@ -55,7 +55,7 @@ import io.github.seijikohara.femto.ui.theme.PreviewLightDark
  * host an inline slider, and the System rows link out.
  *
  * Pure UI — persisted changes flow up via [onAction]; host-level navigation and
- * system intents flow up via the dedicated callbacks so the screen stays
+ * system intents flow up via [onBack] and [destinations] so the screen stays
  * previewable and testable in isolation.
  */
 @Composable
@@ -63,14 +63,7 @@ internal fun SettingsScreen(
     uiState: SettingsUiState,
     onAction: (SettingsAction) -> Unit,
     onBack: () -> Unit,
-    onOpenNotificationAccess: () -> Unit,
-    onOpenSystemSettings: () -> Unit,
-    onOpenFontPicker: (FontSlot) -> Unit,
-    onOpenOfflineRegions: () -> Unit,
-    onOpenRoutingData: () -> Unit,
-    onOpenDiagnostics: () -> Unit,
-    onOpenLicenses: () -> Unit,
-    onOpenDocument: (SettingsDocument) -> Unit,
+    destinations: SettingsDestinations,
     modifier: Modifier = Modifier,
     // The category to open on, with its detail showing in the narrow layout;
     // null opens on the category list (the first category, wide).
@@ -88,21 +81,15 @@ internal fun SettingsScreen(
                 .padding(FemtoDimens.ScreenPadding),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        Header(onBack = onBack)
+        ScreenHeader(title = stringResource(R.string.settings_title), onBack = onBack, titleGap = 12.dp)
 
         val categories = visibleSettingsCategories(uiState)
         val entries =
             settingsCategoryEntries(
                 uiState = uiState,
+                categories = categories,
                 onAction = onAction,
-                onOpenFontPicker = onOpenFontPicker,
-                onOpenOfflineRegions = onOpenOfflineRegions,
-                onOpenRoutingData = onOpenRoutingData,
-                onOpenSystemSettings = onOpenSystemSettings,
-                onOpenNotificationAccess = onOpenNotificationAccess,
-                onOpenDiagnostics = onOpenDiagnostics,
-                onOpenLicenses = onOpenLicenses,
-                onOpenDocument = onOpenDocument,
+                destinations = destinations,
             ).filter { it.id in categories }
         // Hoisted here (not the ViewModel): which category is showing is pure
         // navigation state, not a persisted setting. rememberSaveable keeps it
@@ -175,11 +162,9 @@ private fun SettingsWidePane(
         modifier = Modifier.fillMaxHeight(),
         badged = badged,
     )
-    val selected = entries.first { it.id == selectedId }
-    SettingsCategoryDetail(
-        title = stringResource(selected.id.titleRes),
-        onReset = selected.id.sectionId?.let { sectionId -> { onAction(SettingsAction.ResetSection(sectionId)) } },
-        content = selected.content,
+    SelectedCategoryDetail(
+        entry = entries.first { it.id == selectedId },
+        onAction = onAction,
         modifier = Modifier.weight(1f).fillMaxHeight(),
     )
 }
@@ -200,13 +185,11 @@ private fun SettingsNarrowPane(
     badged: Set<SettingsCategoryId> = emptySet(),
 ) = Box(modifier = modifier.fillMaxSize()) {
     if (showDetail) {
-        val selected = entries.first { it.id == selectedId }
-        SettingsCategoryDetail(
-            title = stringResource(selected.id.titleRes),
-            onBack = onBack,
-            onReset = selected.id.sectionId?.let { sectionId -> { onAction(SettingsAction.ResetSection(sectionId)) } },
-            content = selected.content,
+        SelectedCategoryDetail(
+            entry = entries.first { it.id == selectedId },
+            onAction = onAction,
             modifier = Modifier.fillMaxSize(),
+            onBack = onBack,
         )
     } else {
         SettingsCategoryList(
@@ -218,6 +201,23 @@ private fun SettingsNarrowPane(
         )
     }
 }
+
+// The selected category's detail, shared by both panes so the header's reset
+// sends the same action whatever the window width; only the narrow pane passes
+// [onBack], for the arrow that returns to the category list.
+@Composable
+private fun SelectedCategoryDetail(
+    entry: SettingsCategoryEntry,
+    onAction: (SettingsAction) -> Unit,
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+) = SettingsCategoryDetail(
+    title = stringResource(entry.id.titleRes),
+    onBack = onBack,
+    onReset = entry.id.sectionId?.let { sectionId -> { onAction(SettingsAction.ResetSection(sectionId)) } },
+    content = entry.content,
+    modifier = modifier,
+)
 
 // One entry per Settings category: pairs a [SettingsCategoryId] with the rows
 // composable it drives. Built once per SettingsScreen composition so the wide
@@ -234,19 +234,13 @@ private data class SettingsCategoryEntry(
 @Composable
 private fun settingsCategoryEntries(
     uiState: SettingsUiState,
+    categories: List<SettingsCategoryId>,
     onAction: (SettingsAction) -> Unit,
-    onOpenFontPicker: (FontSlot) -> Unit,
-    onOpenOfflineRegions: () -> Unit,
-    onOpenRoutingData: () -> Unit,
-    onOpenSystemSettings: () -> Unit,
-    onOpenNotificationAccess: () -> Unit,
-    onOpenDiagnostics: () -> Unit,
-    onOpenLicenses: () -> Unit,
-    onOpenDocument: (SettingsDocument) -> Unit,
+    destinations: SettingsDestinations,
 ): List<SettingsCategoryEntry> =
     listOf(
         SettingsCategoryEntry(SettingsCategoryId.APPEARANCE) {
-            AppearanceSection(uiState = uiState, onAction = onAction, onOpenFontPicker = onOpenFontPicker)
+            AppearanceSection(uiState = uiState, onAction = onAction, onOpenFontPicker = destinations.openFontPicker)
         },
         SettingsCategoryEntry(SettingsCategoryId.SCREEN) {
             ScreenSection(uiState = uiState, onAction = onAction)
@@ -258,9 +252,9 @@ private fun settingsCategoryEntries(
             MapSection(
                 uiState = uiState,
                 onAction = onAction,
-                onOpenDocument = onOpenDocument,
-                onOpenOfflineRegions = onOpenOfflineRegions,
-                onOpenRoutingData = onOpenRoutingData,
+                onOpenDocument = destinations.openDocument,
+                onOpenOfflineRegions = destinations.openOfflineRegions,
+                onOpenRoutingData = destinations.openRoutingData,
             )
         },
         SettingsCategoryEntry(SettingsCategoryId.NAVIGATION) {
@@ -270,20 +264,24 @@ private fun settingsCategoryEntries(
             LocationSection(uiState = uiState, onAction = onAction)
         },
         SettingsCategoryEntry(SettingsCategoryId.PANELS) {
-            PanelsSection(uiState = uiState, onAction = onAction, onOpenSystemSettings = onOpenSystemSettings)
+            PanelsSection(
+                uiState = uiState,
+                onAction = onAction,
+                onOpenSystemSettings = destinations.openSystemSettings,
+            )
         },
         SettingsCategoryEntry(SettingsCategoryId.UPDATES) {
-            UpdatesSection(uiState = uiState, onAction = onAction, onOpenDocument = onOpenDocument)
+            UpdatesSection(uiState = uiState, onAction = onAction, onOpenDocument = destinations.openDocument)
         },
         SettingsCategoryEntry(SettingsCategoryId.SYSTEM) {
             SystemSection(
-                categories = visibleSettingsCategories(uiState),
+                categories = categories,
                 onAction = onAction,
-                onOpenNotificationAccess = onOpenNotificationAccess,
-                onOpenSystemSettings = onOpenSystemSettings,
-                onOpenDiagnostics = onOpenDiagnostics,
-                onOpenLicenses = onOpenLicenses,
-                onOpenDocument = onOpenDocument,
+                onOpenNotificationAccess = destinations.openNotificationAccess,
+                onOpenSystemSettings = destinations.openSystemSettings,
+                onOpenDiagnostics = destinations.openDiagnostics,
+                onOpenLicenses = destinations.openLicenses,
+                onOpenDocument = destinations.openDocument,
             )
         },
     )
@@ -296,14 +294,7 @@ private fun SettingsScreenPreview() {
             uiState = SettingsUiState.Initial,
             onAction = {},
             onBack = {},
-            onOpenNotificationAccess = {},
-            onOpenSystemSettings = {},
-            onOpenFontPicker = {},
-            onOpenOfflineRegions = {},
-            onOpenRoutingData = {},
-            onOpenDiagnostics = {},
-            onOpenLicenses = {},
-            onOpenDocument = {},
+            destinations = SettingsDestinations.None,
         )
     }
 }

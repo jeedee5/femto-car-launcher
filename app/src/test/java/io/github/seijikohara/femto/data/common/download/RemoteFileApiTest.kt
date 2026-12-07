@@ -1,6 +1,14 @@
 package io.github.seijikohara.femto.data.common.download
 
+import io.github.seijikohara.femto.data.common.HttpClients
+import io.github.seijikohara.femto.testfixtures.CallRecorder
+import io.github.seijikohara.femto.testfixtures.STALLED_SENT_BYTES
+import io.github.seijikohara.femto.testfixtures.StalledBodyServer
+import io.github.seijikohara.femto.testfixtures.TEST_USER_AGENT
+import io.github.seijikohara.femto.testfixtures.cancelOnceReady
 import io.github.seijikohara.femto.testfixtures.digitBytes
+import io.github.seijikohara.femto.testfixtures.loopbackUrl
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -8,8 +16,6 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
-import org.junit.After
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -18,6 +24,7 @@ import java.time.Instant
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -26,17 +33,8 @@ class RemoteFileApiTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private lateinit var server: MockWebServer
-
-    @Before
-    fun setUp() {
-        server = MockWebServer().apply { start() }
-    }
-
-    @After
-    fun tearDown() {
-        server.shutdown()
-    }
+    @get:Rule
+    val server = MockWebServer()
 
     // --- download -----------------------------------------------------------
 
@@ -67,7 +65,7 @@ class RemoteFileApiTest {
 
             val requests = List(3) { server.takeRequest() }
             assertEquals(listOf("HEAD", "GET", "HEAD"), requests.map { it.method })
-            assertEquals(List(3) { USER_AGENT }, requests.map { it.getHeader("User-Agent") })
+            assertEquals(List(3) { TEST_USER_AGENT }, requests.map { it.getHeader("User-Agent") })
             assertEquals(List(3) { "identity" }, requests.map { it.getHeader("Accept-Encoding") })
         }
 
@@ -481,6 +479,33 @@ class RemoteFileApiTest {
             assertContentEquals(body.copyOf(kept.size), kept)
         }
 
+    // Real threads: the read blocks on a stalled body while the cancel arrives from another thread.
+    @Test
+    fun `a cancel during a stalled body cancels the call and keeps the part`() {
+        val body = digitBytes(4 * MIB)
+        val sent = body.copyOf(STALLED_SENT_BYTES)
+        StalledBodyServer(mapOf("ETag" to ETAG), bodyLength = body.size.toLong(), sentBytes = sent).use { server ->
+            val recorder = CallRecorder()
+            val api = RemoteFileApi(recorder.client, TEST_USER_AGENT, hostPrefix = server.url("/"))
+            val part = part()
+
+            val outcome =
+                cancelOnceReady(ready = { part.length() == sent.size.toLong() }) {
+                    api.download(
+                        server.url("/europe/monaco-shortbread-1.0.mbtiles"),
+                        part,
+                        RemoteFile(body.size.toLong(), ETAG, null),
+                        onRestart = { fail("same file, no restart") },
+                        onProgress = { _, _ -> },
+                    )
+                }
+
+            assertIs<CancellationException>(outcome.exceptionOrNull())
+            assertTrue(recorder.calls.single().isCanceled())
+            assertContentEquals(sent, part.readBytes())
+        }
+    }
+
     @Test
     fun `progress is reported in bytes and ends at the total`() =
         runTest {
@@ -644,9 +669,9 @@ class RemoteFileApiTest {
 
     private fun newApi(): RemoteFileApi =
         RemoteFileApi(
-            client = downloadHttpClient(),
-            userAgent = USER_AGENT,
-            hostPrefix = server.url("/").toString(),
+            client = HttpClients.download,
+            userAgent = TEST_USER_AGENT,
+            hostPrefix = server.loopbackUrl("/"),
         )
 
     private suspend fun downloadInto(
@@ -656,7 +681,7 @@ class RemoteFileApiTest {
         onProgress: (receivedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): TransferResult = newApi().download(fileUrl(), part, expected, onRestart, onProgress)
 
-    private fun fileUrl(): String = server.url("/europe/monaco-shortbread-1.0.mbtiles").toString()
+    private fun fileUrl(): String = server.loopbackUrl("/europe/monaco-shortbread-1.0.mbtiles")
 
     private fun part(): File = File(tempFolder.root, "regions/monaco.mbtiles.part")
 
@@ -686,7 +711,6 @@ class RemoteFileApiTest {
             .apply { contentRange?.let { setHeader("Content-Range", it) } }
 
     private companion object {
-        const val USER_AGENT = "FemtoCarLauncher/test (+https://example.test)"
         const val OTHER_HOST = "https://elsewhere.test"
         const val MIB = 1024 * 1024
 

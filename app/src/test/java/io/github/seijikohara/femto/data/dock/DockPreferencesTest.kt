@@ -6,41 +6,20 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 
 // The dockDataStore delegate is a process-wide singleton bound to the first
 // Application's filesDir, while Robolectric hands each test method a fresh
-// Application (mirrors DrawerPreferencesTest / DisplayPreferencesTest); every
-// test below starts with resetToDefaults() so it never sees a prior test's
-// writes.
+// Application; every test below starts from freshStore(), which calls
+// resetToDefaults(), so it never sees a prior test's writes.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class DockPreferencesTest {
-    @Test
-    fun `an empty store reads every id in its enum's declared order with nothing hidden`() =
-        runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
-
-            assertEquals(DockNavId.entries, store.navOrder.first())
-            assertEquals(emptySet(), store.navHidden.first())
-            assertEquals(DockStatusId.entries, store.statusOrder.first())
-            assertEquals(emptySet(), store.statusHidden.first())
-        }
-
     @Test
     fun `setNavOrder replaces the persisted nav order wholesale`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
 
-            val reordered =
-                listOf(DockNavId.SETTINGS, DockNavId.PHONE, DockNavId.APPS) +
-                    DockNavId.entries.filterNot {
-                        it == DockNavId.SETTINGS || it == DockNavId.PHONE ||
-                            it == DockNavId.APPS
-                    }
+            val reordered = DockNavId.entries.withFirst(DockNavId.SETTINGS, DockNavId.PHONE, DockNavId.APPS)
             store.setNavOrder(reordered)
 
             assertEquals(reordered, store.navOrder.first())
@@ -49,8 +28,7 @@ class DockPreferencesTest {
     @Test
     fun `toggleNavHidden hides then restores an id`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
 
             store.toggleNavHidden(DockNavId.MUSIC)
             assertEquals(setOf(DockNavId.MUSIC), store.navHidden.first())
@@ -62,8 +40,7 @@ class DockPreferencesTest {
     @Test
     fun `toggleNavHidden refuses to hide the last visible id`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
 
             // Hide every id but one; then attempt to hide the survivor.
             val survivor = DockNavId.APPS
@@ -75,81 +52,9 @@ class DockPreferencesTest {
         }
 
     @Test
-    fun `moveNav swaps an id with its right-hand visible neighbor`() =
-        runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
-
-            store.moveNav(DockNavId.MUSIC, 1)
-
-            assertEquals(
-                listOf(
-                    DockNavId.PHONE,
-                    DockNavId.APPS,
-                    DockNavId.NAVIGATION,
-                    DockNavId.MUSIC,
-                    DockNavId.BROWSER,
-                    DockNavId.ASSISTANT,
-                    DockNavId.SETTINGS,
-                ),
-                store.navOrder.first(),
-            )
-        }
-
-    @Test
-    fun `moveNav is a no-op at the visible edge`() =
-        runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
-
-            store.moveNav(DockNavId.PHONE, -1)
-
-            assertEquals(DockNavId.entries, store.navOrder.first())
-        }
-
-    @Test
-    fun `moveNav skips over a hidden id, which keeps its own slot`() =
-        runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
-            store.toggleNavHidden(DockNavId.APPS)
-
-            // Visible order is PHONE, MUSIC, NAVIGATION, ...; PHONE's right-hand
-            // visible neighbor is MUSIC, not the hidden APPS between them.
-            store.moveNav(DockNavId.PHONE, 1)
-
-            assertEquals(
-                listOf(
-                    DockNavId.MUSIC,
-                    DockNavId.APPS,
-                    DockNavId.PHONE,
-                    DockNavId.NAVIGATION,
-                    DockNavId.BROWSER,
-                    DockNavId.ASSISTANT,
-                    DockNavId.SETTINGS,
-                ),
-                store.navOrder.first(),
-            )
-        }
-
-    @Test
-    fun `setStatusOrder replaces the persisted status order wholesale`() =
-        runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
-
-            val reordered = listOf(DockStatusId.BATTERY, DockStatusId.GPS) +
-                DockStatusId.entries.filterNot { it == DockStatusId.BATTERY || it == DockStatusId.GPS }
-            store.setStatusOrder(reordered)
-
-            assertEquals(reordered, store.statusOrder.first())
-        }
-
-    @Test
     fun `toggleStatusHidden hides then restores an id`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
 
             store.toggleStatusHidden(DockStatusId.BATTERY)
             assertEquals(setOf(DockStatusId.BATTERY), store.statusHidden.first())
@@ -161,8 +66,7 @@ class DockPreferencesTest {
     @Test
     fun `toggleStatusHidden hides the last visible indicator`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
 
             DockStatusId.entries.forEach { store.toggleStatusHidden(it) }
 
@@ -175,8 +79,7 @@ class DockPreferencesTest {
     @Test
     fun `setStatusClusterVisible flips the whole hidden set at once`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
 
             store.setStatusClusterVisible(false)
             assertEquals(DockStatusId.entries.toSet(), store.statusHidden.first())
@@ -188,8 +91,7 @@ class DockPreferencesTest {
     @Test
     fun `setStatusClusterVisible true also restores indicators hidden one at a time`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
             store.toggleStatusHidden(DockStatusId.GPS)
 
             store.setStatusClusterVisible(true)
@@ -202,8 +104,7 @@ class DockPreferencesTest {
     @Test
     fun `moveStatus swaps an id with its right-hand visible neighbor`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
 
             store.moveStatus(DockStatusId.WIFI, 1)
 
@@ -220,28 +121,36 @@ class DockPreferencesTest {
         }
 
     @Test
-    fun `moveStatus is a no-op at the visible edge`() =
+    fun `moveStatus skips over a hidden id, which keeps its own slot`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
+            store.toggleStatusHidden(DockStatusId.BLUETOOTH)
 
-            store.moveStatus(DockStatusId.BATTERY, 1)
+            // Visible order is CELLULAR, WIFI, GPS, BATTERY; WIFI's right-hand
+            // visible neighbor is GPS, not the hidden BLUETOOTH between them.
+            store.moveStatus(DockStatusId.WIFI, 1)
 
-            assertEquals(DockStatusId.entries, store.statusOrder.first())
+            assertEquals(
+                listOf(
+                    DockStatusId.CELLULAR,
+                    DockStatusId.GPS,
+                    DockStatusId.BLUETOOTH,
+                    DockStatusId.WIFI,
+                    DockStatusId.BATTERY,
+                ),
+                store.statusOrder.first(),
+            )
         }
 
     @Test
     fun `resetToDefaults restores a mutated store to its factory defaults`() =
         runTest {
-            val store = DockPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
+            val store = freshStore()
 
             store.toggleNavHidden(DockNavId.PHONE)
-            store.setNavOrder(listOf(DockNavId.SETTINGS) + DockNavId.entries.filterNot { it == DockNavId.SETTINGS })
+            store.setNavOrder(DockNavId.entries.withFirst(DockNavId.SETTINGS))
             store.toggleStatusHidden(DockStatusId.GPS)
-            store.setStatusOrder(
-                listOf(DockStatusId.BATTERY) + DockStatusId.entries.filterNot { it == DockStatusId.BATTERY },
-            )
+            store.moveStatus(DockStatusId.BATTERY, -1)
 
             store.resetToDefaults()
 
@@ -250,11 +159,17 @@ class DockPreferencesTest {
             assertEquals(DockStatusId.entries, store.statusOrder.first())
             assertEquals(emptySet(), store.statusHidden.first())
         }
+
+    private suspend fun freshStore(): DockPreferences =
+        DockPreferences(ApplicationProvider.getApplicationContext()).also { it.resetToDefaults() }
+
+    // The ids [first] lead, in that order, and every other id follows in this list's order.
+    private fun <T> List<T>.withFirst(vararg first: T): List<T> = first.toList() + filterNot { it in first }
 }
 
 // Pure list-permutation logic, independent of DataStore / Robolectric — the
-// DockPreferencesTest.moveNav / moveStatus cases above cover the same
-// behavior through the atomic read-modify-write.
+// DockPreferencesTest.moveStatus cases above cover the same behavior through
+// the atomic read-modify-write.
 class MoveWithinVisibleTest {
     private val order = listOf("a", "b", "c", "d")
 
@@ -283,6 +198,56 @@ class MoveWithinVisibleTest {
         // "b" is hidden; "a" moving right swaps with its next VISIBLE neighbor
         // "c", not the hidden "b" sitting between them.
         assertEquals(listOf("c", "b", "a", "d"), moveWithinVisible(order, setOf("b"), "a", 1))
+}
+
+// The drag-commit counterpart of MoveWithinVisibleTest: a whole reordered visible
+// list merged back into the stored order.
+class MergeVisibleOrderTest {
+    @Test
+    fun `takes the reordered list as the order when nothing is hidden`() =
+        assertEquals(
+            listOf(DockNavId.MUSIC, DockNavId.PHONE, DockNavId.APPS),
+            mergeVisibleOrder(
+                fullOrder = listOf(DockNavId.PHONE, DockNavId.APPS, DockNavId.MUSIC),
+                hidden = emptySet(),
+                reorderedVisible = listOf(DockNavId.MUSIC, DockNavId.PHONE, DockNavId.APPS),
+            ),
+        )
+
+    @Test
+    fun `hidden ids keep their stored places while the visible ids take the new order`() =
+        assertEquals(
+            listOf(DockNavId.BROWSER, DockNavId.APPS, DockNavId.MUSIC, DockNavId.NAVIGATION, DockNavId.PHONE),
+            mergeVisibleOrder(
+                fullOrder = listOf(
+                    DockNavId.PHONE,
+                    DockNavId.APPS,
+                    DockNavId.MUSIC,
+                    DockNavId.NAVIGATION,
+                    DockNavId.BROWSER,
+                ),
+                hidden = setOf(DockNavId.APPS, DockNavId.NAVIGATION),
+                reorderedVisible = listOf(DockNavId.BROWSER, DockNavId.MUSIC, DockNavId.PHONE),
+            ),
+        )
+
+    @Test
+    fun `a hidden id missing from the stored order takes no slot`() =
+        assertEquals(
+            listOf(DockNavId.MUSIC, DockNavId.APPS, DockNavId.PHONE),
+            mergeVisibleOrder(
+                fullOrder = listOf(DockNavId.PHONE, DockNavId.APPS, DockNavId.MUSIC),
+                hidden = setOf(DockNavId.APPS, DockNavId.SETTINGS),
+                reorderedVisible = listOf(DockNavId.MUSIC, DockNavId.PHONE),
+            ),
+        )
+
+    @Test
+    fun `an empty order merges to an empty order`() =
+        assertEquals(
+            emptyList(),
+            mergeVisibleOrder(fullOrder = emptyList(), hidden = emptySet(), reorderedVisible = emptyList()),
+        )
 }
 
 class ResolveDockOrderTest {

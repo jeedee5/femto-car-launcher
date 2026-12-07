@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +24,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.seijikohara.femto.R
@@ -34,7 +34,6 @@ import io.github.seijikohara.femto.ui.locale.windLabel
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.cardMeta
 import io.github.seijikohara.femto.ui.theme.panelMetric
-import io.github.seijikohara.femto.ui.theme.sectionLabel
 import io.github.seijikohara.femto.ui.theme.weatherDataColors
 import io.github.seijikohara.femto.ui.theme.weatherGlyphs
 import java.time.Duration
@@ -47,9 +46,11 @@ import kotlin.math.sin
 // Tile chrome: a quiet onSurface fill a step below the trip chips' 0.10f, so a
 // 2x2 block reads as one grid on the glass rather than four nested cards.
 private const val TILE_FILL_ALPHA = 0.06f
-private val TileCorner = 12.dp
 private val TileMinHeight = 92.dp
 private val TileCanvasHeight = 40.dp
+
+// The tiles' drawn strokes: the daylight arc, the compass ring and its ticks.
+private const val TILE_STROKE_ALPHA = 0.35f
 
 /**
  * The weather panel's visual metric tiles — sun arc, wind compass, UV, and
@@ -91,18 +92,13 @@ private fun Tile(
     modifier =
         modifier
             .heightIn(min = TileMinHeight)
-            .clip(RoundedCornerShape(TileCorner))
+            .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = TILE_FILL_ALPHA))
             .padding(10.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(6.dp),
 ) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.sectionLabel(12),
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
-        maxLines = 1,
-    )
+    DimKeyLabel(text = label)
     content()
 }
 
@@ -115,7 +111,7 @@ private fun SunTile(
     modifier: Modifier = Modifier,
 ) = Tile(label = stringResource(R.string.weather_tile_sun), modifier = modifier) {
     val glyphs = weatherGlyphs()
-    val arcColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    val arcColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = TILE_STROKE_ALPHA)
     val sunrise = snapshot.sunrise
     val sunset = snapshot.sunset
     if (sunrise == null || sunset == null) {
@@ -127,7 +123,7 @@ private fun SunTile(
     val now = snapshot.hourly.firstOrNull()?.time
     val dayFraction = now?.let { daylightFraction(sunrise, sunset, it) }
     Canvas(modifier = Modifier.fillMaxWidth().height(TileCanvasHeight)) {
-        val radius = minOf(size.width / 2.4f, size.height.toFloat())
+        val radius = minOf(size.width / 2.4f, size.height)
         val center = Offset(size.width / 2f, size.height)
         val stroke = Stroke(width = 1.5f.dp.toPx(), cap = StrokeCap.Round)
         val arcPath = Path().apply {
@@ -160,7 +156,7 @@ private fun SunTile(
     // the left) regardless of layout direction, so the time labels pin to the
     // arc's physical feet instead of RTL-swapping against it.
     Box(modifier = Modifier.fillMaxWidth()) {
-        val formatter = clockTimeFormatter(is24Hour)
+        val formatter = clockTimeFormatter(is24Hour, LocalLocale.current.platformLocale)
         Text(
             text = sunrise.format(formatter),
             style = MaterialTheme.typography.cardMeta(),
@@ -186,7 +182,7 @@ private fun WindTile(
     speedUnit: SpeedUnit,
     modifier: Modifier = Modifier,
 ) = Tile(label = stringResource(R.string.weather_metric_wind), modifier = modifier) {
-    val ringColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    val ringColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = TILE_STROKE_ALPHA)
     val needleColor = MaterialTheme.colorScheme.onSurface
     val direction = snapshot.windDirectionDeg
     Canvas(modifier = Modifier.fillMaxWidth().height(TileCanvasHeight)) {
@@ -226,7 +222,7 @@ private fun WindTile(
         }
     }
     Text(
-        text = windLabel(snapshot.windKmh, speedUnit),
+        text = windLabel(snapshot.windMs, speedUnit),
         style = MaterialTheme.typography.cardMeta(),
         color = MaterialTheme.colorScheme.onSurface,
         maxLines = 1,
@@ -301,7 +297,7 @@ private fun HumidityTile(
 @Composable
 private fun EmDashBody(modifier: Modifier = Modifier) =
     Text(
-        text = "—",
+        text = MISSING_VALUE,
         style = MaterialTheme.typography.panelMetric(),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier,

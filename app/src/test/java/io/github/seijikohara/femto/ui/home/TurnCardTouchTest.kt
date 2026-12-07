@@ -7,25 +7,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import io.github.seijikohara.femto.data.display.DriverSide
 import io.github.seijikohara.femto.data.display.UiScale
 import io.github.seijikohara.femto.testfixtures.DashboardFixtures
 import io.github.seijikohara.femto.testfixtures.DashboardGeometries
+import io.github.seijikohara.femto.testfixtures.TestDashboard
 import io.github.seijikohara.femto.testfixtures.TurnCardFixtures
 import io.github.seijikohara.femto.testfixtures.fakeVideoUiState
-import io.github.seijikohara.femto.ui.home.components.DashboardScaffold
+import io.github.seijikohara.femto.testfixtures.withTurnCard
 import io.github.seijikohara.femto.ui.home.components.DashboardTags
-import io.github.seijikohara.femto.ui.home.components.GlassConfig
-import io.github.seijikohara.femto.ui.home.components.MapConfig
-import io.github.seijikohara.femto.ui.home.components.PanelVisibility
-import io.github.seijikohara.femto.ui.locale.SpeedUnit
-import io.github.seijikohara.femto.ui.locale.TemperatureUnit
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import io.github.seijikohara.femto.ui.video.VideoUiState
 import org.junit.Rule
@@ -45,7 +40,7 @@ import kotlin.test.assertEquals
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [33], qualifiers = "w2000dp-h1920dp-mdpi")
+@Config(qualifiers = "w2000dp-h1920dp-mdpi")
 class TurnCardTouchTest {
     @get:Rule
     val rule = createComposeRule()
@@ -101,29 +96,15 @@ class TurnCardTouchTest {
     ) {
         val geometry = DashboardGeometries.all.first { it.id == geometryId }
         val state =
-            DashboardFixtures.routeTurnThenState.let { state ->
-                state.copy(
-                    activeRoute =
-                        state.activeRoute?.copy(
-                            turnCard = TurnCardFixtures.withVoice(TurnCardFixtures.turnThen, on = true),
-                        ),
-                )
-            }
+            DashboardFixtures.routeTurnThenState.withTurnCard(
+                TurnCardFixtures.withVoice(TurnCardFixtures.turnThen, on = true),
+            )
         rule.setContent {
             Box(modifier = Modifier.size(geometry.widthDp.dp, geometry.heightDp.dp)) {
                 FemtoTheme(uiScale = scale) {
-                    DashboardScaffold(
+                    TestDashboard(
                         uiState = state,
-                        is24Hour = true,
-                        showClockSeconds = true,
-                        speedUnit = SpeedUnit.KILOMETERS_PER_HOUR,
-                        temperatureUnit = TemperatureUnit.CELSIUS,
-                        mapConfig = MapConfig(),
-                        panels = PanelVisibility(),
-                        glassConfig = GlassConfig(),
                         onAction = { actions += it },
-                        modifier = Modifier.fillMaxSize(),
-                        driverSide = DriverSide.RIGHT,
                         clock = DashboardFixtures.fixedClock,
                         mapSurface = { _, _ -> Box(Modifier.fillMaxSize()) },
                         video = if (video) fakeVideoUiState() else VideoUiState.Off,

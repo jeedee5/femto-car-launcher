@@ -9,19 +9,19 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import io.github.seijikohara.femto.testfixtures.fakeLauncherActivityInfo
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class AppsRepositoryTest {
     private val application: Application = ApplicationProvider.getApplicationContext()
 
@@ -40,6 +40,10 @@ class AppsRepositoryTest {
             fakeLauncherActivityInfo(application, packageName, label = label),
         )
     }
+
+    /** A repository whose `queryApps` runs on the test's scheduler. */
+    private fun TestScope.repository(): AppsRepository =
+        AppsRepository(application, ioDispatcher = StandardTestDispatcher(testScheduler))
 
     @Test
     fun `launch returns false and does not throw on ActivityNotFoundException`() {
@@ -80,7 +84,7 @@ class AppsRepositoryTest {
             installApp("com.example.alpha", label = "alpha")
             installApp("com.example.mango", label = "Mango")
 
-            val labels = AppsRepository(application).queryApps().map { it.label }
+            val labels = repository().queryApps().map { it.label }
 
             assertEquals(listOf("alpha", "Mango", "Zebra"), labels)
         }
@@ -90,7 +94,7 @@ class AppsRepositoryTest {
         runTest {
             installApp("com.example.solo", label = "Solo")
 
-            val entry = AppsRepository(application).queryApps().single()
+            val entry = repository().queryApps().single()
 
             assertEquals(ComponentName("com.example.solo", "com.example.solo.MainActivity"), entry.componentName)
         }
@@ -111,7 +115,7 @@ class AppsRepositoryTest {
                 ),
             )
 
-            val labels = AppsRepository(application).queryApps().map { it.label }
+            val labels = repository().queryApps().map { it.label }
 
             assertEquals(listOf("Good"), labels)
         }

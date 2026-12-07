@@ -17,22 +17,14 @@ import androidx.core.content.ContextCompat
  * that need to *prompt* should use `ActivityResultContracts.RequestPermission()`
  * and consult these helpers before invoking the underlying API.
  */
-internal fun Context.hasReadCalendarPermission(): Boolean =
-    ContextCompat.checkSelfPermission(
-        this,
-        Manifest.permission.READ_CALENDAR,
-    ) == PackageManager.PERMISSION_GRANTED
+internal fun Context.hasReadCalendarPermission(): Boolean = isGranted(Manifest.permission.READ_CALENDAR)
 
 /**
  * `READ_PHONE_STATE` gates the cellular `SignalStrength` read. It is a runtime
  * grant on every supported API level; without it the dock's cellular
  * indicator degrades to the binary connected/disconnected icon.
  */
-internal fun Context.hasReadPhoneStatePermission(): Boolean =
-    ContextCompat.checkSelfPermission(
-        this,
-        Manifest.permission.READ_PHONE_STATE,
-    ) == PackageManager.PERMISSION_GRANTED
+internal fun Context.hasReadPhoneStatePermission(): Boolean = isGranted(Manifest.permission.READ_PHONE_STATE)
 
 /**
  * `RECORD_AUDIO` gates the in-launcher voice assistant's microphone capture
@@ -41,28 +33,35 @@ internal fun Context.hasReadPhoneStatePermission(): Boolean =
  * grant on every supported API level; when withheld the assistant sheet falls
  * back to the system-intent delegation rows and the spectrum renders flat.
  */
-internal fun Context.hasRecordAudioPermission(): Boolean =
-    ContextCompat.checkSelfPermission(
-        this,
-        Manifest.permission.RECORD_AUDIO,
-    ) == PackageManager.PERMISSION_GRANTED
+internal fun Context.hasRecordAudioPermission(): Boolean = isGranted(Manifest.permission.RECORD_AUDIO)
 
 /**
- * `BLUETOOTH_CONNECT` is a runtime grant on Android 12+ (API 31); the app's
- * minSdk is 33, so it is always a runtime grant and never auto-granted.
+ * `BLUETOOTH_CONNECT` is a runtime grant on Android 12+ (API 31). Below it (fork: minSdk 29) the install-time
+ * `BLUETOOTH` permission, declared with maxSdkVersion 30, covers the same calls.
  */
 internal fun Context.hasBluetoothConnectPermission(): Boolean =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.BLUETOOTH_CONNECT,
-        ) == PackageManager.PERMISSION_GRANTED
+        isGranted(Manifest.permission.BLUETOOTH_CONNECT)
     } else {
-        ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.BLUETOOTH,
-        ) == PackageManager.PERMISSION_GRANTED
+        isGranted(Manifest.permission.BLUETOOTH)
     }
+
+/**
+ * `POST_NOTIFICATIONS` is a runtime grant from Android 13 (API 33); without it the platform drops the trip and
+ * update notifications. Below it (fork: minSdk 29) notifications need no grant.
+ */
+internal fun Context.hasPostNotificationsPermission(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || isGranted(Manifest.permission.POST_NOTIFICATIONS)
+
+/**
+ * Return whether [permission] is granted. Every `has…Permission()` helper,
+ * here and in `data/location`, goes through it so the platform call has one
+ * home. Android Lint's `MissingPermission` does not follow this wrapper, so a
+ * call that needs the guard in the same method keeps its inline
+ * `ContextCompat.checkSelfPermission`.
+ */
+internal fun Context.isGranted(permission: String): Boolean =
+    ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
 /**
  * The "Install unknown apps" access the in-app updater installs with. Unlike

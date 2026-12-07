@@ -2,7 +2,6 @@ package io.github.seijikohara.femto.data.music
 
 import android.app.Application
 import android.app.NotificationManager
-import android.content.ComponentName
 import androidx.core.content.getSystemService
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
@@ -20,7 +19,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
@@ -31,7 +29,6 @@ import kotlin.test.assertNull
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class MusicSessionListenerServiceTest {
     private val application: Application = ApplicationProvider.getApplicationContext()
     private val store = FakeLastPlayedStore(fakeLastPlayedTrack())
@@ -90,10 +87,7 @@ class MusicSessionListenerServiceTest {
         }
         grantNotificationListenerAccess(application)
         shadowOf(checkNotNull(application.getSystemService<NotificationManager>()))
-            .setNotificationListenerAccessGranted(
-                ComponentName(application, MusicSessionListenerService::class.java),
-                false,
-            )
+            .setNotificationListenerAccessGranted(musicListenerComponent(application), false)
 
         Robolectric
             .buildService(MusicSessionListenerService::class.java)

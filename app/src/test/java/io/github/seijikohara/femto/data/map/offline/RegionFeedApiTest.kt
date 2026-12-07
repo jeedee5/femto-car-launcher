@@ -1,20 +1,24 @@
 package io.github.seijikohara.femto.data.map.offline
 
+import io.github.seijikohara.femto.data.common.HttpClients
+import io.github.seijikohara.femto.data.common.atomicTempSibling
 import io.github.seijikohara.femto.data.common.download.ProbeResult
 import io.github.seijikohara.femto.data.common.download.RemoteFile
-import io.github.seijikohara.femto.data.common.download.downloadHttpClient
+import io.github.seijikohara.femto.data.common.syncToDiskCatching
+import io.github.seijikohara.femto.testfixtures.TEST_USER_AGENT
+import io.github.seijikohara.femto.testfixtures.loopbackUrl
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
-import org.junit.After
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 /** The region index; the region files go through the shared file transport, tested in `RemoteFileApiTest`. */
@@ -22,17 +26,8 @@ class RegionFeedApiTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private lateinit var server: MockWebServer
-
-    @Before
-    fun setUp() {
-        server = MockWebServer().apply { start() }
-    }
-
-    @After
-    fun tearDown() {
-        server.shutdown()
-    }
+    @get:Rule
+    val server = MockWebServer()
 
     @Test
     fun `the index and the region files go to the region host and name the app`() =
@@ -41,13 +36,13 @@ class RegionFeedApiTest {
             server.enqueue(MockResponse().setBody("{}"))
             val api = newApi()
 
-            val probe = api.probe(server.url("/europe/monaco-shortbread-1.0.mbtiles").toString())
+            val probe = api.probe(server.loopbackUrl("/europe/monaco-shortbread-1.0.mbtiles"))
             api.index(indexTarget(), etag = null)
 
             assertEquals(ProbeResult.Found(RemoteFile(10, etag = null, lastModifiedEpochMs = null)), probe)
             val requests = List(2) { server.takeRequest() }
             assertEquals(listOf("HEAD", "GET"), requests.map { it.method })
-            assertEquals(List(2) { USER_AGENT }, requests.map { it.getHeader("User-Agent") })
+            assertEquals(List(2) { TEST_USER_AGENT }, requests.map { it.getHeader("User-Agent") })
         }
 
     @Test
@@ -180,12 +175,46 @@ class RegionFeedApiTest {
             assertEquals("old", target.readText())
         }
 
-    private fun newApi(indexUrl: String = server.url("/index-v1.json").toString()): RegionFeedApi =
+    // The staged index must be flushed while the cached one still stands, or the rename could reach the disk first.
+    @Test
+    fun `a fresh index is flushed before it replaces the cached file`() =
+        runTest {
+            val target = cachedIndex("old")
+            server.enqueue(MockResponse().setBody("new"))
+            val flushed = mutableListOf<Triple<File, String, String>>()
+            val recordFlush: (File) -> Result<Unit> = { file ->
+                flushed += Triple(file, file.readText(), target.readText())
+                Result.success(Unit)
+            }
+
+            newApi(syncFile = recordFlush).index(target, INDEX_ETAG)
+
+            assertEquals(listOf(Triple(target.atomicTempSibling(), "new", "old")), flushed)
+        }
+
+    @Test
+    fun `a fresh index that cannot be flushed keeps the cached file`() =
+        runTest {
+            val target = cachedIndex("old")
+            server.enqueue(MockResponse().setBody("new"))
+
+            val result = newApi(syncFile = { Result.failure(IOException("EIO")) }).index(target, INDEX_ETAG)
+
+            assertEquals(IndexResult.Unavailable, result)
+            assertEquals("old", target.readText())
+            assertFalse(target.atomicTempSibling().exists())
+        }
+
+    private fun newApi(
+        indexUrl: String = server.loopbackUrl("/index-v1.json"),
+        syncFile: (File) -> Result<Unit> = File::syncToDiskCatching,
+    ): RegionFeedApi =
         RegionFeedApi(
-            client = downloadHttpClient(),
-            userAgent = USER_AGENT,
-            hostPrefix = server.url("/").toString(),
+            client = HttpClients.download,
+            userAgent = TEST_USER_AGENT,
+            hostPrefix = server.loopbackUrl("/"),
             indexUrl = indexUrl,
+            syncFile = syncFile,
         )
 
     private fun indexTarget(): File = File(tempFolder.root, "cache/offline_map/index-v1.json")
@@ -197,7 +226,6 @@ class RegionFeedApiTest {
         }
 
     private companion object {
-        const val USER_AGENT = "FemtoCarLauncher/test (+https://example.test)"
         const val OTHER_HOST = "https://elsewhere.test"
 
         // A character outside tab and 0x20–0x7e: OkHttp throws on it in a request header.

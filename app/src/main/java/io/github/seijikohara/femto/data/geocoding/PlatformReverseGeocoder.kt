@@ -5,13 +5,11 @@ import android.location.Address
 import android.location.Geocoder
 import android.os.Build
 import android.util.Log
+import io.github.seijikohara.femto.data.common.runCatchingUnlessCancelled
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.coroutines.resume
 
 private const val TAG = "PlatformReverseGeocoder"
 
@@ -48,36 +46,22 @@ internal class PlatformReverseGeocoder(
             // Construct per request so the current locale (read now, not at
             // construction) governs the returned address language.
             val geocoder = Geocoder(appContext, localeProvider())
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    suspendCancellableCoroutine<Address?> { continuation ->
-                        // The API 33+ async listener variant; the legacy blocking
-                        // overload is deprecated on API 33+.
-                        geocoder.getFromLocation(
-                            latitude,
-                            longitude,
-                            1,
-                            object : Geocoder.GeocodeListener {
-                                override fun onGeocode(addresses: MutableList<Address>) {
-                                    continuation.resume(addresses.firstOrNull())
-                                }
-
-                                override fun onError(errorMessage: String?) {
-                                    Log.w(TAG, "reverse geocode error: $errorMessage")
-                                    continuation.resume(null)
-                                }
-                            },
-                        )
-                    }?.toShortAddressOrNull()
-                } else {
-                    @Suppress("DEPRECATION")
-                    geocoder.getFromLocation(latitude, longitude, 1)
-                        ?.firstOrNull()
-                        ?.toShortAddressOrNull()
+            runCatchingUnlessCancelled(onFailure = { Log.w(TAG, "reverse geocode failed", it) }) {
+                // The async listener variant from API 33, where the legacy blocking overload is deprecated; the
+                // blocking one below it (fork: minSdk 29).
+                when (
+                    val answer =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            awaitGeocode(TAG, "reverse geocode") { listener ->
+                                geocoder.getFromLocation(latitude, longitude, 1, listener)
+                            }
+                        } else {
+                            geocoder.locationAnswer(latitude, longitude, 1)
+                        }
+                ) {
+                    is GeocodeAnswer.Addresses -> answer.list.firstOrNull()?.toShortAddressOrNull()
+                    GeocodeAnswer.Error -> null
                 }
-            }.onFailure {
-                if (it is CancellationException) throw it
-                Log.w(TAG, "reverse geocode failed", it)
             }.getOrNull()
         }
     }

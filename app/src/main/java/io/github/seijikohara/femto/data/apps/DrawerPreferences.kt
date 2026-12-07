@@ -8,6 +8,9 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.seijikohara.femto.data.common.catchIoAsDefaults
 import io.github.seijikohara.femto.data.common.editOrLog
+import io.github.seijikohara.femto.data.common.joinStoredList
+import io.github.seijikohara.femto.data.common.resetOnCorruption
+import io.github.seijikohara.femto.data.common.splitStoredList
 import io.github.seijikohara.femto.data.common.toEnumOr
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,11 +24,15 @@ internal enum class DrawerLayout { GRID, LIST }
  */
 internal enum class DrawerIconSize { EXTRA_SMALL, SMALL, MEDIUM, LARGE, EXTRA_LARGE }
 
+/** What the store reads for the tile layout and the icon size when nothing is persisted. */
+internal val DEFAULT_DRAWER_LAYOUT = DrawerLayout.GRID
+internal val DEFAULT_DRAWER_ICON_SIZE = DrawerIconSize.MEDIUM
+
 /**
  * Persisted app-drawer preferences: the tile [layout], the [iconSize] preset, and
  * the [pinned] apps (each a flattened [android.content.ComponentName]) in the
  * order they were pinned. Pinned apps surface in the dock fixed at the bottom of
- * the drawer sheet.
+ * the apps panel.
  */
 internal interface DrawerSettingsStore {
     val layout: Flow<DrawerLayout>
@@ -71,36 +78,35 @@ internal fun resolvePinnedOrder(
     order: String?,
     legacy: Set<String>?,
 ): List<String> =
-    order?.split(PIN_SEPARATOR)?.filter { it.isNotEmpty() }
+    order?.splitStoredList(PIN_SEPARATOR)
         ?: legacy?.sorted()
         ?: emptyList()
 
-private val Context.drawerDataStore: DataStore<Preferences> by preferencesDataStore(name = "drawer_preferences")
+// Internal (not private): DrawerPreferencesTest clears the raw store between
+// tests, because the store has no reset of its own.
+internal val Context.drawerDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "drawer_preferences",
+    corruptionHandler = resetOnCorruption(TAG),
+)
 
 private const val TAG = "DrawerPreferences"
 
 internal class DrawerPreferences(
     private val context: Context,
 ) : DrawerSettingsStore {
+    private val prefs: Flow<Preferences> = context.drawerDataStore.data.catchIoAsDefaults(TAG)
+
     override val layout: Flow<DrawerLayout> =
-        context.drawerDataStore.data
-            .catchIoAsDefaults(TAG)
-            .map { prefs -> prefs[LAYOUT_KEY].toEnumOr(DrawerLayout.GRID) }
+        prefs.map { prefs -> prefs[LAYOUT_KEY].toEnumOr(DEFAULT_DRAWER_LAYOUT) }
 
     override val iconSize: Flow<DrawerIconSize> =
-        context.drawerDataStore.data
-            .catchIoAsDefaults(TAG)
-            .map { prefs -> prefs[ICON_SIZE_KEY].toEnumOr(DrawerIconSize.MEDIUM) }
+        prefs.map { prefs -> prefs[ICON_SIZE_KEY].toEnumOr(DEFAULT_DRAWER_ICON_SIZE) }
 
     override val pinned: Flow<List<String>> =
-        context.drawerDataStore.data
-            .catchIoAsDefaults(TAG)
-            .map { prefs -> resolvePinnedOrder(prefs[PINNED_ORDER_KEY], prefs[LEGACY_PINNED_KEY]) }
+        prefs.map { prefs -> resolvePinnedOrder(prefs[PINNED_ORDER_KEY], prefs[LEGACY_PINNED_KEY]) }
 
     override val hidden: Flow<Set<String>> =
-        context.drawerDataStore.data
-            .catchIoAsDefaults(TAG)
-            .map { prefs -> prefs[HIDDEN_KEY].orEmpty() }
+        prefs.map { prefs -> prefs[HIDDEN_KEY].orEmpty() }
 
     override suspend fun setLayout(value: DrawerLayout) {
         context.drawerDataStore.editOrLog(TAG) { it[LAYOUT_KEY] = value.name }
@@ -115,7 +121,7 @@ internal class DrawerPreferences(
             val current = resolvePinnedOrder(prefs[PINNED_ORDER_KEY], prefs[LEGACY_PINNED_KEY])
             val updated =
                 if (flattenedComponent in current) current - flattenedComponent else current + flattenedComponent
-            prefs[PINNED_ORDER_KEY] = updated.joinToString(PIN_SEPARATOR)
+            prefs[PINNED_ORDER_KEY] = updated.joinStoredList(PIN_SEPARATOR)
             // The ordered key is authoritative from the first write on.
             prefs.remove(LEGACY_PINNED_KEY)
         }
@@ -123,7 +129,7 @@ internal class DrawerPreferences(
 
     override suspend fun setPinnedOrder(value: List<String>) {
         context.drawerDataStore.editOrLog(TAG) { prefs ->
-            prefs[PINNED_ORDER_KEY] = value.joinToString(PIN_SEPARATOR)
+            prefs[PINNED_ORDER_KEY] = value.joinStoredList(PIN_SEPARATOR)
             prefs.remove(LEGACY_PINNED_KEY)
         }
     }

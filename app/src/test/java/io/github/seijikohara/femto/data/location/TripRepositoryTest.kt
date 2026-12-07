@@ -2,20 +2,22 @@ package io.github.seijikohara.femto.data.location
 
 import android.location.Location
 import android.location.LocationManager
+import android.os.SystemClock
 import app.cash.turbine.test
 import io.github.seijikohara.femto.testfixtures.FakeTripStateStore
 import io.github.seijikohara.femto.testfixtures.fakeLocation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -25,20 +27,15 @@ import kotlin.test.assertTrue
 // hardcoded metre counts.
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class TripRepositoryTest {
     @Test
     fun `accumulates distance over moving fixes`() =
         runTest {
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 2 * STEP,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(2),
-                    ),
+                    moving(latSteps = 0, at = 0L),
+                    moving(latSteps = 1, at = tenSeconds(1)),
+                    moving(latSteps = 2, at = tenSeconds(2)),
                 )
 
             TripRepository(flow, FakeTripStateStore()).stateFlow().test {
@@ -52,13 +49,14 @@ class TripRepositoryTest {
     @Test
     fun `excludes stationary fixes below the moving-speed floor`() =
         runTest {
-            // Same position, reported speed below MIN_MOVING_SPEED_MS. Stationary
-            // fixes add no DISTANCE (asserted here); their time still counts toward
-            // the average — see `average includes stopped time`.
+            // Reported speed below MIN_MOVING_SPEED_MS while the position drifts a
+            // STEP: GPS drift at a standstill. Stationary fixes add no DISTANCE
+            // (asserted here); their time still counts toward the average — see
+            // `average includes stopped time`.
             val flow =
                 flowOf(
-                    fakeLocation(speedMps = 0.1f, elapsedRealtimeNanos = 0L),
-                    fakeLocation(speedMps = 0.1f, elapsedRealtimeNanos = tenSeconds(1)),
+                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 0.1f, elapsedRealtimeNanos = 0L),
+                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 0.1f, elapsedRealtimeNanos = tenSeconds(1)),
                 )
 
             TripRepository(flow, FakeTripStateStore()).stateFlow().test {
@@ -76,8 +74,8 @@ class TripRepositoryTest {
             // drop below the moving-only average.
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
+                    moving(latSteps = 0, at = 0L),
+                    moving(latSteps = 1, at = tenSeconds(1)),
                     fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 0.1f, elapsedRealtimeNanos = tenSeconds(2)),
                 )
 
@@ -99,8 +97,8 @@ class TripRepositoryTest {
             // must land in the average's time base: AVG drops sharply.
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
+                    moving(latSteps = 0, at = 0L),
+                    moving(latSteps = 1, at = tenSeconds(1)),
                     fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 0.1f, elapsedRealtimeNanos = tenSeconds(2)),
                     fakeLocation(
                         latitude = ORIGIN_LAT + STEP,
@@ -128,13 +126,9 @@ class TripRepositoryTest {
             // may accrue across it, so the average is unchanged.
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 2 * STEP,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(1) + 61_000_000_000L,
-                    ),
+                    moving(latSteps = 0, at = 0L),
+                    moving(latSteps = 1, at = tenSeconds(1)),
+                    moving(latSteps = 2, at = tenSeconds(1) + 61_000_000_000L),
                 )
 
             TripRepository(flow, FakeTripStateStore()).stateFlow().test {
@@ -148,30 +142,13 @@ class TripRepositoryTest {
         }
 
     @Test
-    fun `drops pairs separated by a gap larger than the max window`() =
-        runTest {
-            // 61 s apart on the boot clock exceeds MAX_GAP_SECONDS (60 s).
-            val flow =
-                flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = 61_000_000_000L),
-                )
-
-            TripRepository(flow, FakeTripStateStore()).stateFlow().test {
-                skipItems(2) // initial snapshot + first fix
-                assertEquals(0.0, awaitItem().distanceMeters, 0.0)
-                cancelAndIgnoreRemainingEvents()
-            }
-        }
-
-    @Test
     fun `drops non-positive elapsed-time deltas`() =
         runTest {
             // Identical elapsedRealtimeNanos: delta is zero, below MIN_DELTA_SECONDS.
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = 0L),
+                    moving(latSteps = 0, at = 0L),
+                    moving(latSteps = 1, at = 0L),
                 )
 
             TripRepository(flow, FakeTripStateStore()).stateFlow().test {
@@ -209,18 +186,8 @@ class TripRepositoryTest {
             // it stays positive and distance accrues.
             val flow =
                 flowOf(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT,
-                        speedMps = 11f,
-                        timeMs = 10_000_000L,
-                        elapsedRealtimeNanos = 0L,
-                    ),
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
-                        speedMps = 11f,
-                        timeMs = 5_000_000L,
-                        elapsedRealtimeNanos = tenSeconds(1),
-                    ),
+                    moving(latSteps = 0, at = 0L, timeMs = 10_000_000L),
+                    moving(latSteps = 1, at = tenSeconds(1), timeMs = 5_000_000L),
                 )
 
             TripRepository(flow, FakeTripStateStore()).stateFlow().test {
@@ -234,22 +201,16 @@ class TripRepositoryTest {
     fun `persists distance across re-subscription`() =
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
-            // Test dispatcher so the MutableSharedFlow emit/awaitItem handshake runs
-            // on the virtual clock instead of racing Dispatchers.Default under load
-            // (the source of an intermittent Turbine timeout).
-            val repository =
-                TripRepository(source, FakeTripStateStore(), dispatcher = UnconfinedTestDispatcher(testScheduler))
+            val repository = liveRepository(source)
 
             // First subscription: feed two moving fixes, capture the running total,
             // then cancel the collection (simulating a WhileSubscribed stop).
             var accumulated = 0.0
             repository.stateFlow().test {
                 assertEquals(0.0, awaitItem().distanceMeters, 0.0) // initial snapshot
-                source.emit(fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L))
+                source.emit(moving(latSteps = 0, at = 0L))
                 awaitItem()
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
-                )
+                source.emit(moving(latSteps = 1, at = tenSeconds(1)))
                 accumulated = awaitItem().distanceMeters
                 assertTrue(accumulated > 0.0)
                 cancelAndIgnoreRemainingEvents()
@@ -260,13 +221,7 @@ class TripRepositoryTest {
             repository.stateFlow().test {
                 val replayed = awaitItem()
                 assertEquals(accumulated, replayed.distanceMeters, 0.0)
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 2 * STEP,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(2),
-                    ),
-                )
+                source.emit(moving(latSteps = 2, at = tenSeconds(2)))
                 assertTrue(awaitItem().distanceMeters > accumulated)
                 cancelAndIgnoreRemainingEvents()
             }
@@ -296,7 +251,7 @@ class TripRepositoryTest {
             // dropped, not published or accrued, so it cannot poison the totals.
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
+                    moving(latSteps = 0, at = 0L),
                     fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 5_000f, elapsedRealtimeNanos = tenSeconds(1)),
                 )
 
@@ -321,7 +276,7 @@ class TripRepositoryTest {
             // parked-only music marquee (issue #351).
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
+                    moving(latSteps = 0, at = 0L),
                     fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = -12f, elapsedRealtimeNanos = tenSeconds(1)),
                 )
 
@@ -342,7 +297,7 @@ class TripRepositoryTest {
             // Float.roundToInt(), which throws rather than saturating.
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
+                    moving(latSteps = 0, at = 0L),
                     fakeLocation(
                         latitude = ORIGIN_LAT + STEP,
                         speedMps = Float.NaN,
@@ -386,16 +341,13 @@ class TripRepositoryTest {
             // be ignored — it must emit nothing and must not advance the GPS
             // anchor (network fixes are tower / Wi-Fi, not for trip math).
             val source = MutableSharedFlow<Location?>(replay = 0)
-            val repository =
-                TripRepository(source, FakeTripStateStore(), dispatcher = UnconfinedTestDispatcher(testScheduler))
+            val repository = liveRepository(source)
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L))
+                source.emit(moving(latSteps = 0, at = 0L))
                 awaitItem() // first GPS fix, no previous
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
-                )
+                source.emit(moving(latSteps = 1, at = tenSeconds(1)))
                 val afterGps = awaitItem()
                 assertTrue(afterGps.distanceMeters > 0.0)
 
@@ -412,13 +364,7 @@ class TripRepositoryTest {
 
                 // The next GPS fix accrues a normal step from the last GPS anchor
                 // (ORIGIN + STEP), not from the discarded network jump.
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 2 * STEP,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(3),
-                    ),
-                )
+                source.emit(moving(latSteps = 2, at = tenSeconds(3)))
                 assertTrue(awaitItem().distanceMeters > afterGps.distanceMeters)
                 cancelAndIgnoreRemainingEvents()
             }
@@ -428,18 +374,13 @@ class TripRepositoryTest {
     fun `reset clears distance avg and current speed`() =
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
-            // Test dispatcher so the non-suspending reset() and its emission are
-            // observed deterministically under the virtual clock.
-            val repository =
-                TripRepository(source, FakeTripStateStore(), dispatcher = UnconfinedTestDispatcher(testScheduler))
+            val repository = liveRepository(source)
 
             repository.stateFlow().test {
                 assertEquals(0.0, awaitItem().distanceMeters, 0.0) // initial snapshot
-                source.emit(fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L))
+                source.emit(moving(latSteps = 0, at = 0L))
                 awaitItem() // first fix, no previous
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
-                )
+                source.emit(moving(latSteps = 1, at = tenSeconds(1)))
                 assertTrue(awaitItem().distanceMeters > 0.0)
 
                 repository.reset()
@@ -456,16 +397,13 @@ class TripRepositoryTest {
     fun `accrual resumes after a reset`() =
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
-            val repository =
-                TripRepository(source, FakeTripStateStore(), dispatcher = UnconfinedTestDispatcher(testScheduler))
+            val repository = liveRepository(source)
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L))
+                source.emit(moving(latSteps = 0, at = 0L))
                 awaitItem()
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
-                )
+                source.emit(moving(latSteps = 1, at = tenSeconds(1)))
                 awaitItem()
 
                 repository.reset()
@@ -473,21 +411,9 @@ class TripRepositoryTest {
 
                 // The reset drops the anchor: the first post-reset fix re-anchors
                 // (no accrual), the second accrues from there.
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 2 * STEP,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(3),
-                    ),
-                )
+                source.emit(moving(latSteps = 2, at = tenSeconds(3)))
                 assertEquals(0.0, awaitItem().distanceMeters, 0.0)
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 3 * STEP,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(4),
-                    ),
-                )
+                source.emit(moving(latSteps = 3, at = tenSeconds(4)))
                 assertTrue(awaitItem().distanceMeters > 0.0)
                 cancelAndIgnoreRemainingEvents()
             }
@@ -533,17 +459,13 @@ class TripRepositoryTest {
             // position, not the ten-step span back to the origin.
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L),
+                    moving(latSteps = 0, at = 0L),
                     fakeLocation(
                         latitude = ORIGIN_LAT + 10 * STEP,
                         speedMps = 5_000f,
                         elapsedRealtimeNanos = tenSeconds(1),
                     ),
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 11 * STEP,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(2),
-                    ),
+                    moving(latSteps = 11, at = tenSeconds(2)),
                 )
 
             TripRepository(flow, FakeTripStateStore()).stateFlow().test {
@@ -561,15 +483,7 @@ class TripRepositoryTest {
     @Test
     fun `restores persisted totals and trip start before the first emission`() =
         runTest {
-            val store =
-                FakeTripStateStore(
-                    PersistedTrip.Initial.copy(
-                        totalMeters = 1_000.0,
-                        totalSeconds = 100.0,
-                        startedAtEpochMs = 42L,
-                        tripId = 3L,
-                    ),
-                )
+            val store = FakeTripStateStore(restoredTrip(lastFixEpochMs = null))
 
             TripRepository(flowOf(), store).stateFlow().test {
                 val restored = awaitItem()
@@ -621,13 +535,8 @@ class TripRepositoryTest {
             // chain, so the trip start comes from the first FRESH fix.
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, timeMs = 1_000L, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
-                        timeMs = 2_000L,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = 199_500_000_000L,
-                    ),
+                    moving(latSteps = 0, at = 0L, timeMs = 1_000L),
+                    moving(latSteps = 1, at = 199_500_000_000L, timeMs = 2_000L),
                 )
 
             TripRepository(
@@ -646,20 +555,13 @@ class TripRepositoryTest {
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
             val store = FakeTripStateStore()
-            val repository =
-                TripRepository(
-                    source,
-                    store,
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                )
+            val repository = liveRepository(source, store)
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L))
+                source.emit(moving(latSteps = 0, at = 0L))
                 awaitItem()
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
-                )
+                source.emit(moving(latSteps = 1, at = tenSeconds(1)))
                 awaitItem()
 
                 repository.reset()
@@ -676,23 +578,16 @@ class TripRepositoryTest {
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
             val store = FakeTripStateStore()
-            val repository =
-                TripRepository(
-                    source,
-                    store,
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                )
+            val repository = liveRepository(source, store)
 
             // Fixes 1 s apart stay inside the persist throttle, so only the
             // unsubscribe flush can write the accrued distance.
             var accumulated = 0.0
             repository.stateFlow().test {
                 awaitItem()
-                source.emit(fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L))
+                source.emit(moving(latSteps = 0, at = 0L))
                 awaitItem()
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = 1_000_000_000L),
-                )
+                source.emit(moving(latSteps = 1, at = 1_000_000_000L))
                 accumulated = awaitItem().distanceMeters
                 cancelAndIgnoreRemainingEvents()
             }
@@ -708,39 +603,20 @@ class TripRepositoryTest {
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
             val store = FakeTripStateStore()
-            val repository =
-                TripRepository(
-                    source,
-                    store,
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                )
+            val repository = liveRepository(source, store)
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L))
+                source.emit(moving(latSteps = 0, at = 0L))
                 awaitItem()
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = 1_000_000_000L),
-                )
+                source.emit(moving(latSteps = 1, at = 1_000_000_000L))
                 awaitItem()
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 2 * STEP,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = 2_000_000_000L,
-                    ),
-                )
+                source.emit(moving(latSteps = 2, at = 2_000_000_000L))
                 awaitItem()
                 // Only the first fix writes; the 1 s / 2 s follow-ups are throttled.
                 assertEquals(1, store.writes.size)
 
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 3 * STEP,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = 7_000_000_000L,
-                    ),
-                )
+                source.emit(moving(latSteps = 3, at = 7_000_000_000L))
                 awaitItem()
                 assertEquals(2, store.writes.size)
                 cancelAndIgnoreRemainingEvents()
@@ -752,23 +628,15 @@ class TripRepositoryTest {
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
             val tapped = mutableListOf<Long>()
-            val repository =
-                TripRepository(
-                    source,
-                    FakeTripStateStore(),
-                    trackTap = TripFixTap { _, tripId -> tapped += tripId },
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                )
+            val repository = liveRepository(source, trackTap = TripFixTap { _, tripId -> tapped += tripId })
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L))
+                source.emit(moving(latSteps = 0, at = 0L))
                 awaitItem()
                 repository.reset()
                 awaitItem()
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT + STEP, speedMps = 11f, elapsedRealtimeNanos = tenSeconds(1)),
-                )
+                source.emit(moving(latSteps = 1, at = tenSeconds(1)))
                 awaitItem()
                 assertEquals(listOf(0L, 1L), tapped)
                 cancelAndIgnoreRemainingEvents()
@@ -781,16 +649,11 @@ class TripRepositoryTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
             val tappedPositions = mutableListOf<Double>()
             val repository =
-                TripRepository(
-                    source,
-                    FakeTripStateStore(),
-                    trackTap = TripFixTap { location, _ -> tappedPositions += location.latitude },
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                )
+                liveRepository(source, trackTap = TripFixTap { location, _ -> tappedPositions += location.latitude })
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(fakeLocation(latitude = ORIGIN_LAT, speedMps = 11f, elapsedRealtimeNanos = 0L))
+                source.emit(moving(latSteps = 0, at = 0L))
                 awaitItem()
                 // A ~5 km jump over 10 s ≈ 500 m/s — above MAX_PLAUSIBLE_SPEED_MS.
                 // Trip math re-anchors without accruing; the recorder must skip it too.
@@ -812,40 +675,20 @@ class TripRepositoryTest {
     fun `starts a new trip when a fix arrives after the parked gap`() =
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
-            val repository =
-                TripRepository(
-                    source,
-                    FakeTripStateStore(),
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                    autoReset = flowOf(TripAutoResetSetting.HOURS_2),
-                )
+            val repository = liveRepository(source, autoReset = flowOf(TripAutoResetSetting.HOURS_2))
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT, timeMs = NOON_MS, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                )
+                source.emit(moving(latSteps = 0, at = 0L, timeMs = NOON_MS))
                 awaitItem()
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
-                        timeMs = NOON_MS + 10_000L,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(1),
-                    ),
-                )
+                source.emit(moving(latSteps = 1, at = tenSeconds(1), timeMs = NOON_MS + 10_000L))
                 assertTrue(awaitItem().distanceMeters > 0.0)
 
                 // Parked for the whole gap: the next fix opens a new trip (zero
                 // totals, its own start time) instead of extending this one.
                 val nextDrive = NOON_MS + 10_000L + parkedGapMs
                 source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 2 * STEP,
-                        timeMs = nextDrive,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(1) + millisToNanos(parkedGapMs),
-                    ),
+                    moving(latSteps = 2, at = tenSeconds(1) + millisToNanos(parkedGapMs), timeMs = nextDrive),
                 )
                 val fresh = awaitItem()
                 assertEquals(0.0, fresh.distanceMeters, 0.0)
@@ -862,28 +705,18 @@ class TripRepositoryTest {
             // Pair each tapped id with the id durable in the store at that moment.
             val tapped = mutableListOf<Pair<Long, Long>>()
             val repository =
-                TripRepository(
+                liveRepository(
                     source,
                     store,
                     trackTap = TripFixTap { _, tripId -> tapped += tripId to store.stored.tripId },
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
                     autoReset = flowOf(TripAutoResetSetting.HOURS_2),
                 )
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT, timeMs = NOON_MS, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                )
+                source.emit(moving(latSteps = 0, at = 0L, timeMs = NOON_MS))
                 awaitItem()
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
-                        timeMs = NOON_MS + parkedGapMs,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = millisToNanos(parkedGapMs),
-                    ),
-                )
+                source.emit(moving(latSteps = 1, at = millisToNanos(parkedGapMs), timeMs = NOON_MS + parkedGapMs))
                 awaitItem()
                 // The auto-started trip's id is written through before its first
                 // point reaches the track log, exactly as a manual reset's is.
@@ -896,39 +729,23 @@ class TripRepositoryTest {
     fun `keeps the trip when the fix gap is shorter than the parked gap`() =
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
-            val repository =
-                TripRepository(
-                    source,
-                    FakeTripStateStore(),
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                    autoReset = flowOf(TripAutoResetSetting.HOURS_2),
-                )
+            val repository = liveRepository(source, autoReset = flowOf(TripAutoResetSetting.HOURS_2))
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT, timeMs = NOON_MS, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                )
+                source.emit(moving(latSteps = 0, at = 0L, timeMs = NOON_MS))
                 awaitItem()
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
-                        timeMs = NOON_MS + 10_000L,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(1),
-                    ),
-                )
+                source.emit(moving(latSteps = 1, at = tenSeconds(1), timeMs = NOON_MS + 10_000L))
                 val beforeStop = awaitItem()
 
                 // A stop one second short of the gap (fuel, shopping) belongs to
                 // the same trip: the start stands and nothing is re-zeroed.
                 val shortStop = parkedGapMs - 1_000L
                 source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
+                    moving(
+                        latSteps = 1,
+                        at = tenSeconds(1) + millisToNanos(shortStop),
                         timeMs = NOON_MS + 10_000L + shortStop,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(1) + millisToNanos(shortStop),
                     ),
                 )
                 val afterStop = awaitItem()
@@ -942,30 +759,15 @@ class TripRepositoryTest {
     fun `never starts a new trip on its own while auto-reset is off`() =
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
-            val repository =
-                TripRepository(
-                    source,
-                    FakeTripStateStore(),
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                    autoReset = flowOf(TripAutoResetSetting.OFF),
-                )
+            val repository = liveRepository(source, autoReset = flowOf(TripAutoResetSetting.OFF))
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT, timeMs = NOON_MS, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                )
+                source.emit(moving(latSteps = 0, at = 0L, timeMs = NOON_MS))
                 val first = awaitItem()
                 // Three days parked: the original reset-to-reset contract holds.
                 val threeDays = 3 * 24 * 60 * 60_000L
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
-                        timeMs = NOON_MS + threeDays,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = millisToNanos(threeDays),
-                    ),
-                )
+                source.emit(moving(latSteps = 1, at = millisToNanos(threeDays), timeMs = NOON_MS + threeDays))
                 assertEquals(first.startedAtEpochMs, awaitItem().startedAtEpochMs)
                 cancelAndIgnoreRemainingEvents()
             }
@@ -974,16 +776,7 @@ class TripRepositoryTest {
     @Test
     fun `starts a new trip on restore when the persisted trip is older than the parked gap`() =
         runTest {
-            val store =
-                FakeTripStateStore(
-                    PersistedTrip.Initial.copy(
-                        totalMeters = 1_000.0,
-                        totalSeconds = 100.0,
-                        startedAtEpochMs = NOON_MS - 600_000L,
-                        lastFixEpochMs = NOON_MS,
-                        tripId = 3L,
-                    ),
-                )
+            val store = FakeTripStateStore(restoredTrip(startedAtEpochMs = NOON_MS - 600_000L))
 
             TripRepository(
                 flowOf(),
@@ -1007,16 +800,7 @@ class TripRepositoryTest {
         runTest {
             // A dead RTC boots into the past: the span is negative, not a parked
             // gap, so the totals stand and the first live fix decides.
-            val store =
-                FakeTripStateStore(
-                    PersistedTrip.Initial.copy(
-                        totalMeters = 1_000.0,
-                        totalSeconds = 100.0,
-                        startedAtEpochMs = 42L,
-                        lastFixEpochMs = NOON_MS,
-                        tripId = 3L,
-                    ),
-                )
+            val store = FakeTripStateStore(restoredTrip())
 
             TripRepository(
                 flowOf(),
@@ -1037,43 +821,21 @@ class TripRepositoryTest {
         runTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
             val setting = MutableStateFlow(TripAutoResetSetting.OFF)
-            val repository =
-                TripRepository(
-                    source,
-                    FakeTripStateStore(),
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                    autoReset = setting,
-                )
+            val repository = liveRepository(source, autoReset = setting)
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(
-                    fakeLocation(latitude = ORIGIN_LAT, timeMs = NOON_MS, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                )
+                source.emit(moving(latSteps = 0, at = 0L, timeMs = NOON_MS))
                 val first = awaitItem()
                 // Off: a fix a whole gap later still extends the trip.
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
-                        timeMs = NOON_MS + parkedGapMs,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = millisToNanos(parkedGapMs),
-                    ),
-                )
+                source.emit(moving(latSteps = 1, at = millisToNanos(parkedGapMs), timeMs = NOON_MS + parkedGapMs))
                 assertEquals(first.startedAtEpochMs, awaitItem().startedAtEpochMs)
 
                 // Switched on mid-flight: the next fix, another gap later, opens a
                 // new trip without a re-subscription.
                 setting.value = TripAutoResetSetting.HOURS_2
                 val later = NOON_MS + 2 * parkedGapMs
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + 2 * STEP,
-                        timeMs = later,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = millisToNanos(2 * parkedGapMs),
-                    ),
-                )
+                source.emit(moving(latSteps = 2, at = millisToNanos(2 * parkedGapMs), timeMs = later))
                 assertEquals(later, awaitItem().startedAtEpochMs)
                 cancelAndIgnoreRemainingEvents()
             }
@@ -1087,13 +849,8 @@ class TripRepositoryTest {
             // never consulted and the trip keeps accruing.
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, timeMs = NOON_MS, speedMps = 11f, elapsedRealtimeNanos = 0L),
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
-                        timeMs = NOON_MS - parkedGapMs - 1_000L,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(1),
-                    ),
+                    moving(latSteps = 0, at = 0L, timeMs = NOON_MS),
+                    moving(latSteps = 1, at = tenSeconds(1), timeMs = NOON_MS - parkedGapMs - 1_000L),
                 )
 
             TripRepository(
@@ -1116,20 +873,11 @@ class TripRepositoryTest {
             // The window-open check saw no gap (the clock still reads the last
             // fix's time), so the first fix decides — on the wall clock, the only
             // stamp that spans the restart.
-            val store =
-                FakeTripStateStore(
-                    PersistedTrip.Initial.copy(
-                        totalMeters = 1_000.0,
-                        totalSeconds = 100.0,
-                        startedAtEpochMs = 42L,
-                        lastFixEpochMs = NOON_MS,
-                        tripId = 3L,
-                    ),
-                )
+            val store = FakeTripStateStore(restoredTrip())
             val nextDrive = NOON_MS + parkedGapMs
             val flow =
                 flowOf(
-                    fakeLocation(latitude = ORIGIN_LAT, timeMs = nextDrive, speedMps = 11f, elapsedRealtimeNanos = 0L),
+                    moving(latSteps = 0, at = 0L, timeMs = nextDrive),
                 )
 
             TripRepository(
@@ -1156,33 +904,17 @@ class TripRepositoryTest {
             val source = MutableSharedFlow<Location?>(replay = 0)
             var bootNanos = 0L
             val repository =
-                TripRepository(
+                liveRepository(
                     source,
-                    FakeTripStateStore(),
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                    nowElapsedRealtimeNanos = { bootNanos },
                     autoReset = flowOf(TripAutoResetSetting.HOURS_2),
+                    nowElapsedRealtimeNanos = { bootNanos },
                 )
 
             repository.stateFlow().test {
                 awaitItem() // initial snapshot
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT,
-                        timeMs = NOON_MS,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(1),
-                    ),
-                )
+                source.emit(moving(latSteps = 0, at = tenSeconds(1), timeMs = NOON_MS))
                 awaitItem()
-                source.emit(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT + STEP,
-                        timeMs = NOON_MS + 10_000L,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = tenSeconds(2),
-                    ),
-                )
+                source.emit(moving(latSteps = 1, at = tenSeconds(2), timeMs = NOON_MS + 10_000L))
                 assertTrue(awaitItem().distanceMeters > 0.0)
                 cancelAndIgnoreRemainingEvents()
             }
@@ -1202,24 +934,10 @@ class TripRepositoryTest {
         runTest {
             // Clock skew between the old and the new boot: a first fix stamped
             // before the persisted last fix is a negative span, not a parked gap.
-            val store =
-                FakeTripStateStore(
-                    PersistedTrip.Initial.copy(
-                        totalMeters = 1_000.0,
-                        totalSeconds = 100.0,
-                        startedAtEpochMs = 42L,
-                        lastFixEpochMs = NOON_MS,
-                        tripId = 3L,
-                    ),
-                )
+            val store = FakeTripStateStore(restoredTrip())
             val flow =
                 flowOf(
-                    fakeLocation(
-                        latitude = ORIGIN_LAT,
-                        timeMs = NOON_MS - parkedGapMs - 1_000L,
-                        speedMps = 11f,
-                        elapsedRealtimeNanos = 0L,
-                    ),
+                    moving(latSteps = 0, at = 0L, timeMs = NOON_MS - parkedGapMs - 1_000L),
                 )
 
             TripRepository(
@@ -1236,6 +954,25 @@ class TripRepositoryTest {
                 cancelAndIgnoreRemainingEvents()
             }
         }
+
+    // A repository whose accrual runs on the test scheduler, so a fix emitted into [source], or a reset, and the
+    // emission it causes are observed in step instead of racing Dispatchers.Default under load (the source of an
+    // intermittent Turbine timeout). The other defaults are the repository's own.
+    private fun TestScope.liveRepository(
+        source: Flow<Location?>,
+        store: TripStateStore = FakeTripStateStore(),
+        trackTap: TripFixTap = TripFixTap { _, _ -> },
+        autoReset: Flow<TripAutoResetSetting> = flowOf(TripAutoResetSetting.Default),
+        nowElapsedRealtimeNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
+    ): TripRepository =
+        TripRepository(
+            source,
+            store,
+            trackTap = trackTap,
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            nowElapsedRealtimeNanos = nowElapsedRealtimeNanos,
+            autoReset = autoReset,
+        )
 
     private companion object {
         const val ORIGIN_LAT = 35.6580
@@ -1262,5 +999,31 @@ class TripRepositoryTest {
         fun quarterSecond(n: Long): Long = n * 250_000_000L
 
         fun millisToNanos(ms: Long): Long = ms * 1_000_000L
+
+        // A fix [latSteps] STEPs north of the origin, reporting a moving 11 m/s, at boot-clock [at].
+        fun moving(
+            latSteps: Int,
+            at: Long,
+            timeMs: Long = 0L,
+        ): Location =
+            fakeLocation(
+                latitude = ORIGIN_LAT + latSteps * STEP,
+                speedMps = 11f,
+                timeMs = timeMs,
+                elapsedRealtimeNanos = at,
+            )
+
+        // The trip an earlier process left behind: 1 km over 100 s, trip 3.
+        fun restoredTrip(
+            lastFixEpochMs: Long? = NOON_MS,
+            startedAtEpochMs: Long = 42L,
+        ): PersistedTrip =
+            PersistedTrip.Initial.copy(
+                totalMeters = 1_000.0,
+                totalSeconds = 100.0,
+                startedAtEpochMs = startedAtEpochMs,
+                lastFixEpochMs = lastFixEpochMs,
+                tripId = 3L,
+            )
     }
 }

@@ -34,12 +34,12 @@ import io.github.seijikohara.femto.testfixtures.FakeLocationSettingsStore
 import io.github.seijikohara.femto.testfixtures.FakeNavigationSettingsStore
 import io.github.seijikohara.femto.testfixtures.FakeUpdateSettingsStore
 import io.github.seijikohara.femto.testfixtures.FakeVideoSettingsStore
+import io.github.seijikohara.femto.testfixtures.SettingsForCapture
 import io.github.seijikohara.femto.testfixtures.fakeSettingsViewModel
 import io.github.seijikohara.femto.testfixtures.mutateAllAwayFromDefault
 import io.github.seijikohara.femto.testfixtures.routingOfferedSettingsState
 import io.github.seijikohara.femto.ui.settings.SettingsAction
 import io.github.seijikohara.femto.ui.settings.SettingsCategoryId
-import io.github.seijikohara.femto.ui.settings.SettingsScreen
 import io.github.seijikohara.femto.ui.settings.SettingsUiState
 import io.github.seijikohara.femto.ui.settings.visibleSettingsCategories
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
@@ -61,7 +61,7 @@ import kotlin.test.assertTrue
  * stores, the path a tap on Reset takes.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], qualifiers = "w853dp-h1600dp-mdpi")
+@Config(qualifiers = "w853dp-h1600dp-mdpi")
 class ResetSettingsDialogTest {
     @get:Rule
     val rule = createComposeRule()
@@ -132,6 +132,7 @@ class ResetSettingsDialogTest {
             ),
             actions,
         )
+        rule.waitForIdle()
     }
 
     @Test
@@ -152,6 +153,7 @@ class ResetSettingsDialogTest {
             ),
             actions,
         )
+        rule.waitForIdle()
     }
 
     @Test
@@ -167,6 +169,7 @@ class ResetSettingsDialogTest {
             ),
             actions,
         )
+        rule.waitForIdle()
     }
 
     // The head unit's reference geometry, at the default display size and font,
@@ -201,22 +204,11 @@ class ResetSettingsDialogTest {
     fun `the System row's dialog follows the categories Settings lists`() {
         var uiState by mutableStateOf(SettingsUiState.Initial)
         rule.setContent {
-            FemtoTheme {
-                SettingsScreen(
-                    uiState = uiState,
-                    onAction = { actions += it },
-                    onBack = {},
-                    onOpenNotificationAccess = {},
-                    onOpenSystemSettings = {},
-                    onOpenFontPicker = {},
-                    onOpenOfflineRegions = {},
-                    onOpenRoutingData = {},
-                    onOpenDiagnostics = {},
-                    onOpenLicenses = {},
-                    onOpenDocument = {},
-                    initialCategory = SettingsCategoryId.SYSTEM,
-                )
-            }
+            SettingsForCapture(
+                initialCategory = SettingsCategoryId.SYSTEM,
+                uiState = uiState,
+                onAction = { actions += it },
+            )
         }
 
         rule.onNodeWithText(RESET_TO_DEFAULTS).performClick()

@@ -76,17 +76,19 @@ internal class MusicSourcesPreferences(
     }
 
     suspend fun setShowPanel(value: Boolean) {
-        runCatching { context.musicSourcesDataStore.edit { it[SHOW_PANEL_KEY] = value } }
-            .onFailure { Log.w(TAG, "could not save the panel toggle", it) }
+        val _ =
+            runCatching { context.musicSourcesDataStore.edit { it[SHOW_PANEL_KEY] = value } }
+                .onFailure { Log.w(TAG, "could not save the panel toggle", it) }
     }
 
     private suspend fun editPackages(transform: (List<String>) -> List<String>) {
-        runCatching {
-            context.musicSourcesDataStore.edit { prefs ->
-                val current = prefs[PACKAGES_KEY]?.split(PACKAGE_SEPARATOR)?.filter { it.isNotBlank() }.orEmpty()
-                prefs[PACKAGES_KEY] = transform(current).joinToString(PACKAGE_SEPARATOR)
-            }
-        }.onFailure { Log.w(TAG, "could not save the music sources", it) }
+        val _ =
+            runCatching {
+                context.musicSourcesDataStore.edit { prefs ->
+                    val current = prefs[PACKAGES_KEY]?.split(PACKAGE_SEPARATOR)?.filter { it.isNotBlank() }.orEmpty()
+                    prefs[PACKAGES_KEY] = transform(current).joinToString(PACKAGE_SEPARATOR)
+                }
+            }.onFailure { Log.w(TAG, "could not save the music sources", it) }
     }
 }
 
@@ -130,12 +132,16 @@ internal class MusicSourceSwitcher(
     private suspend fun pauseOthers(packageName: String) {
         val playing = otherPlayingSessions(packageName)
         if (playing.isEmpty()) return
-        playing.forEach { runCatching { it.transportControls.pause() } }
+        playing.forEach { controller ->
+            val _ = runCatching { controller.transportControls.pause() }.onFailure { Log.w(TAG, "pause failed", it) }
+        }
         // The pause lands asynchronously; wait until the sessions report it so the resume chain does not see the
         // old source still playing and give up.
-        withTimeoutOrNull(PAUSE_SETTLE_MS) {
-            while (otherPlayingSessions(packageName).isNotEmpty()) delay(PAUSE_POLL_MS)
-        } ?: Log.w(TAG, "the playing source did not pause within $PAUSE_SETTLE_MS ms")
+        val settled =
+            withTimeoutOrNull(PAUSE_SETTLE_MS) {
+                while (otherPlayingSessions(packageName).isNotEmpty()) delay(PAUSE_POLL_MS)
+            }
+        if (settled == null) Log.w(TAG, "the playing source did not pause within $PAUSE_SETTLE_MS ms")
     }
 
     private fun otherPlayingSessions(packageName: String): List<MediaController> =

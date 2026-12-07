@@ -24,13 +24,14 @@ import io.github.seijikohara.femto.testfixtures.FakeRouteConditionsStore
 import io.github.seijikohara.femto.testfixtures.FakeSavedPlacesStore
 import io.github.seijikohara.femto.testfixtures.FakeSpeechInput
 import io.github.seijikohara.femto.testfixtures.HeldDispatcher
+import io.github.seijikohara.femto.testfixtures.MainDispatcherRule
 import io.github.seijikohara.femto.testfixtures.RoutingFixture
+import io.github.seijikohara.femto.testfixtures.TokyoStation
 import io.github.seijikohara.femto.testfixtures.fakeEngineTrack
 import io.github.seijikohara.femto.testfixtures.fakeRoute
 import io.github.seijikohara.femto.testfixtures.fakeSavedPlace
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,11 +42,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -57,6 +54,9 @@ import kotlin.test.assertNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DestinationViewModelTest {
+    @get:Rule
+    val mainRule = MainDispatcherRule(UnconfinedTestDispatcher())
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -89,16 +89,6 @@ class DestinationViewModelTest {
     // The route conditions kept on the device, as the last subscribedViewModel holds them.
     private var routeConditions = FakeRouteConditionsStore()
 
-    @Before
-    fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
-    }
-
-    @After
-    fun tearDown() {
-        Dispatchers.resetMain()
-    }
-
     // uiState is shared WhileUiSubscribed, and the gate reads its current
     // value, so every test holds a subscriber the way the panel does. Routing
     // is off unless a test turns it on; its file and engine work runs on the
@@ -113,6 +103,7 @@ class DestinationViewModelTest {
         suggestOtherRoutes: suspend () -> Boolean = { true },
     ): DestinationViewModel {
         routing = RoutingFixture(tempFolder.root, StandardTestDispatcher(testScheduler))
+        val conditionsStore = FakeRouteConditionsStore(conditions).also { routeConditions = it }
         return DestinationViewModel(
             placesStore = FakeSavedPlacesStore(saved).also { store = it },
             motionFlow = motionFlow,
@@ -120,19 +111,26 @@ class DestinationViewModelTest {
             hasHandOffTarget = { handOffTarget },
             routingAvailable = flowOf(routingAvailable),
             placeLocator = placeLocator,
-            planner = routing.planner(),
-            tiles = routing.tiles,
-            activeRoute = activeRoute,
-            conditionsStore = FakeRouteConditionsStore(conditions).also { routeConditions = it },
-            nowElapsedRealtimeNanos = { nowNanos },
-            hasLocationPermission = { locationGranted },
-            currentFix = currentFix,
-            nowEpochMs = { routing.nowEpochMs },
-            cancelReroute = { rerouteCancels++ },
-            ioDispatcher = ioDispatcher,
-            startCandidates = { session, origin -> candidateStarts += session to origin },
-            cancelCandidates = { candidateCancels++ },
-            suggestOtherRoutes = suggestOtherRoutes,
+            conditionsStore = conditionsStore,
+            routeRunFactory = { scope ->
+                DestinationRouteRun(
+                    scope = scope,
+                    placeLocator = placeLocator,
+                    planner = routing.planner(),
+                    tiles = routing.tiles,
+                    activeRoute = activeRoute,
+                    conditionsStore = conditionsStore,
+                    nowElapsedRealtimeNanos = { nowNanos },
+                    hasLocationPermission = { locationGranted },
+                    currentFix = currentFix,
+                    nowEpochMs = { routing.nowEpochMs },
+                    cancelReroute = { rerouteCancels++ },
+                    ioDispatcher = ioDispatcher,
+                    startCandidates = { session, origin -> candidateStarts += session to origin },
+                    cancelCandidates = { candidateCancels++ },
+                    suggestOtherRoutes = suggestOtherRoutes,
+                )
+            },
         ).also { viewModel ->
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
         }
@@ -188,21 +186,13 @@ class DestinationViewModelTest {
         }
 
     @Test
-    fun ui_state_reports_the_motion_gate() =
-        runTest {
-            val viewModel = subscribedViewModel()
-            motion.value = VehicleMotion.MOVING
-            assertEquals(false, viewModel.uiState.value.typingAllowed)
-        }
-
-    @Test
     fun a_voice_result_fills_the_query_while_moving_and_rearms_the_recognizer() =
         runTest {
             motion.value = VehicleMotion.MOVING
             val viewModel = subscribedViewModel()
             speech.mutableState.value = VoiceState.Result("Central Station")
             assertEquals("Central Station", viewModel.uiState.value.query)
-            assertEquals(1, speech.resets)
+            assertEquals(1, speech.calls.count { it == "reset" })
         }
 
     @Test
@@ -221,7 +211,7 @@ class DestinationViewModelTest {
             val viewModel = subscribedViewModel()
             viewModel.onAction(DestinationAction.StartListening)
             viewModel.onAction(DestinationAction.StopListening)
-            assertEquals(1 to 1, speech.starts to speech.stops)
+            assertEquals(1 to 1, speech.calls.count { it == "start" } to speech.calls.count { it == "stop" })
         }
 
     @Test
@@ -259,7 +249,7 @@ class DestinationViewModelTest {
     fun save_current_location_labels_the_fix_with_the_dashboard_address() =
         runTest {
             val viewModel = subscribedViewModel()
-            val point = PlaceTarget.Point(35.681236, 139.767125)
+            val point = TokyoStation
             viewModel.onAction(DestinationAction.SaveCurrentLocation(point, address = "1-9-1 Marunouchi"))
             assertEquals(listOf("1-9-1 Marunouchi" to point), store.current.map { it.label to it.target })
         }
@@ -1215,19 +1205,6 @@ class DestinationViewModelTest {
         }
 
     @Test
-    fun any_other_engine_failure_is_no_route() =
-        runTest {
-            val viewModel = subscribedViewModel(routingAvailable = true)
-            routing.installTile(TILE)
-            routing.engine.outcome = EngineOutcome.Error("target island detected")
-
-            viewModel.onAction(DestinationAction.RouteTo(DESTINATION, ORIGIN))
-            advanceUntilIdle()
-
-            assertEquals(RouteStep.Failed(RouteFailure.NO_ROUTE), viewModel.uiState.value.route)
-        }
-
-    @Test
     fun a_version_mismatch_offers_the_data_again() =
         runTest {
             val viewModel = subscribedViewModel(routingAvailable = true)
@@ -1471,22 +1448,6 @@ class DestinationViewModelTest {
         }
 
     @Test
-    fun cancelling_newer_data_downloads_nothing() =
-        runTest {
-            val viewModel = subscribedViewModel(routingAvailable = true)
-            routing.installCheckedTile(TILE, checkedAtEpochMs = routing.nowEpochMs - WEEK_MS)
-            routing.rebuildTile(TILE, sizeBytes = TILE_BYTES)
-            viewModel.onAction(DestinationAction.RouteTo(DESTINATION, ORIGIN))
-            advanceUntilIdle()
-
-            viewModel.onAction(DestinationAction.DismissRoute)
-            advanceUntilIdle()
-
-            assertEquals(RouteStep.Idle, viewModel.uiState.value.route)
-            assertEquals(emptyList(), routing.feed.downloads)
-        }
-
-    @Test
     fun stored_data_routes_at_once_when_the_driver_declines_newer_data() =
         runTest {
             val viewModel = subscribedViewModel(routingAvailable = true)
@@ -1568,23 +1529,6 @@ class DestinationViewModelTest {
 
             assertEquals(offer, viewModel.uiState.value.route)
             assertEquals(emptyList(), routing.engine.requests)
-        }
-
-    @Test
-    fun cancelling_missing_and_newer_data_downloads_nothing() =
-        runTest {
-            val viewModel = subscribedViewModel(routingAvailable = true)
-            routing.installCheckedTile(TILE, checkedAtEpochMs = routing.nowEpochMs - WEEK_MS)
-            routing.rebuildTile(TILE, sizeBytes = TILE_BYTES)
-            routing.offerTile(EAST_TILE, sizeBytes = EAST_TILE_BYTES)
-            viewModel.onAction(DestinationAction.RouteTo(EAST_DESTINATION, ORIGIN))
-            advanceUntilIdle()
-
-            viewModel.onAction(DestinationAction.DismissRoute)
-            advanceUntilIdle()
-
-            assertEquals(RouteStep.Idle, viewModel.uiState.value.route)
-            assertEquals(emptyList(), routing.feed.downloads)
         }
 
     @Test

@@ -8,7 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
  * the dock on the other), and no lower than the middle of the upper half where the bottom reserve passes the middle.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], qualifiers = "w1200dp-h700dp-mdpi")
+@Config(qualifiers = "w1200dp-h700dp-mdpi")
 class ExposedMapRegionTest {
     @get:Rule
     val rule = createComposeRule()

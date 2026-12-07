@@ -23,6 +23,7 @@ import io.github.seijikohara.femto.data.fonts.FontSlot
 import io.github.seijikohara.femto.data.fonts.FontSource
 import io.github.seijikohara.femto.data.location.LocationQualitySetting
 import io.github.seijikohara.femto.data.location.LocationSettings
+import io.github.seijikohara.femto.data.location.TrackRetentionSetting
 import io.github.seijikohara.femto.data.location.TripAutoResetSetting
 import io.github.seijikohara.femto.data.location.VehicleMotion
 import io.github.seijikohara.femto.data.routing.NavigationSettings
@@ -40,11 +41,11 @@ import io.github.seijikohara.femto.testfixtures.FakeLocationSettingsStore
 import io.github.seijikohara.femto.testfixtures.FakeNavigationSettingsStore
 import io.github.seijikohara.femto.testfixtures.FakeUpdateSettingsStore
 import io.github.seijikohara.femto.testfixtures.FakeUpdaterPort
+import io.github.seijikohara.femto.testfixtures.MainDispatcherRule
 import io.github.seijikohara.femto.testfixtures.fakeCalendarInfo
 import io.github.seijikohara.femto.testfixtures.fakeSettingsViewModel
 import io.github.seijikohara.femto.testfixtures.fakeUpdateManifest
 import io.github.seijikohara.femto.testfixtures.mutateAllAwayFromDefault
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -58,16 +59,15 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import java.lang.reflect.Modifier
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -86,22 +86,15 @@ class SettingsViewModelTest {
     private val manifest = fakeUpdateManifest(versionCode = 26092501)
     private val dispatcher = StandardTestDispatcher()
 
-    @Before
-    fun setUp() {
-        Dispatchers.setMain(dispatcher)
-    }
-
-    @After
-    fun tearDown() {
-        Dispatchers.resetMain()
-    }
+    @get:Rule
+    val mainRule = MainDispatcherRule(dispatcher)
 
     @Test
     fun `SetFullscreen writes the value to the store`() =
         runTest(dispatcher) {
-            viewModel().onAction(SettingsAction.SetFullscreen(FullscreenSetting.ON))
+            viewModel().onAction(SettingsAction.SetFullscreen(FullscreenSetting.OFF))
             advanceUntilIdle()
-            assertEquals(FullscreenSetting.ON, store.settings.first().fullscreen)
+            assertEquals(FullscreenSetting.OFF, store.settings.first().fullscreen)
         }
 
     @Test
@@ -153,16 +146,39 @@ class SettingsViewModelTest {
         }
 
     @Test
-    fun `calendar date only defaults off and reaches the ui state`() =
+    fun `the ui state mirrors every store field`() =
         runTest(dispatcher) {
+            val display = store.mutateAllAwayFromDefault()
+            locationStore.setQuality(LocationQualitySetting.LOW_POWER)
+            locationStore.setIntervalMillis(1_000L)
+            locationStore.setMinUpdateDistanceMeters(5)
+            locationStore.setBackgroundRangingEnabled(true)
+            locationStore.setTripAutoReset(TripAutoResetSetting.HOURS_12)
+            locationStore.setTrackRecordingEnabled(false)
+            locationStore.setTrackRetention(TrackRetentionSetting.UNLIMITED)
+            val location = locationStore.settings.first()
+            navigationStore.setRerouteAutomatically(false)
+            navigationStore.setSuggestOtherRoutes(false)
+            navigationStore.setRestoreRouteAfterRestart(false)
+            navigationStore.setRouteRowTime(RouteRowTime.REMAINING)
+            navigationStore.setVehicleOnRouteLine(false)
+            navigationStore.setTurnCard(false)
+            navigationStore.setTurnCardNextAfter(false)
+            navigationStore.setTurnCardStraight(true)
+            navigationStore.setSpokenPrompts(false)
+            val navigation = navigationStore.current
+            // A field left at its default would pass whether or not the view model maps it.
+            assertEveryFieldOffDefault(display, DisplaySettings.Default)
+            assertEveryFieldOffDefault(location, LocationSettings.Default)
+            assertEveryFieldOffDefault(navigation, NavigationSettings.Default)
+
             val vm = viewModel()
             backgroundScope.launch { vm.uiState.collect { } }
             advanceUntilIdle()
-            assertEquals(false, vm.uiState.value.calendarDateOnly)
 
-            store.setCalendarDateOnly(true)
-            advanceUntilIdle()
-            assertEquals(true, vm.uiState.value.calendarDateOnly)
+            assertEquals(display, vm.uiState.value.display)
+            assertEquals(location, vm.uiState.value.location)
+            assertEquals(navigation, vm.uiState.value.navigation.settings)
         }
 
     @Test
@@ -210,7 +226,7 @@ class SettingsViewModelTest {
             backgroundScope.launch { vm.uiState.collect { } }
             advanceUntilIdle()
             assertNull(vm.uiState.value.routingData)
-            assertEquals(store.settings.first().mapBackend, vm.uiState.value.mapBackend)
+            assertEquals(store.settings.first().mapBackend, vm.uiState.value.display.mapBackend)
         }
 
     @Test
@@ -238,20 +254,11 @@ class SettingsViewModelTest {
         }
 
     @Test
-    fun `music meta toggles default on`() =
-        runTest(dispatcher) {
-            store.settings.first().let {
-                assertEquals(true, it.musicShowAlbum)
-                assertEquals(true, it.musicShowArt)
-            }
-        }
-
-    @Test
     fun `SetShowClockSeconds writes the value to the store`() =
         runTest(dispatcher) {
-            viewModel().onAction(SettingsAction.SetShowClockSeconds(false))
+            viewModel().onAction(SettingsAction.SetShowClockSeconds(true))
             advanceUntilIdle()
-            assertEquals(false, store.settings.first().showClockSeconds)
+            assertEquals(true, store.settings.first().showClockSeconds)
         }
 
     @Test
@@ -289,9 +296,9 @@ class SettingsViewModelTest {
     @Test
     fun `SetMap3dBuildings writes the value to the store`() =
         runTest(dispatcher) {
-            viewModel().onAction(SettingsAction.SetMap3dBuildings(true))
+            viewModel().onAction(SettingsAction.SetMap3dBuildings(false))
             advanceUntilIdle()
-            assertEquals(true, store.settings.first().map3dBuildings)
+            assertEquals(false, store.settings.first().map3dBuildings)
         }
 
     @Test
@@ -485,7 +492,7 @@ class SettingsViewModelTest {
             vm.onAction(SettingsAction.ResetSection(SettingsSectionId.APPEARANCE))
             advanceUntilIdle()
 
-            assertEquals(ThemeMode.SYSTEM, store.settings.first().themeMode)
+            assertEquals(DisplaySettings.Default.themeMode, store.settings.first().themeMode)
             assertEquals(FontSource.SystemDefault, fontStore.selection.first().latin)
             // Units is a different section — untouched by an Appearance reset.
             assertEquals(SpeedUnitSetting.MILES, store.settings.first().speedUnit)
@@ -504,9 +511,9 @@ class SettingsViewModelTest {
             vm.onAction(SettingsAction.ResetSection(SettingsSectionId.SCREEN))
             advanceUntilIdle()
 
-            assertEquals(FullscreenSetting.ON, store.settings.first().fullscreen)
-            assertEquals(DockPosition.BOTTOM, store.settings.first().dockPosition)
-            assertEquals(MotionTier.STANDARD, store.settings.first().motionTier)
+            assertEquals(DisplaySettings.Default.fullscreen, store.settings.first().fullscreen)
+            assertEquals(DisplaySettings.Default.dockPosition, store.settings.first().dockPosition)
+            assertEquals(DisplaySettings.Default.motionTier, store.settings.first().motionTier)
             // Panels is a different section — untouched by a Screen reset.
             assertEquals(false, store.settings.first().showMusic)
         }
@@ -523,8 +530,8 @@ class SettingsViewModelTest {
             vm.onAction(SettingsAction.ResetSection(SettingsSectionId.UNITS))
             advanceUntilIdle()
 
-            assertEquals(SpeedUnitSetting.AUTO, store.settings.first().speedUnit)
-            assertEquals(false, store.settings.first().showClockSeconds)
+            assertEquals(DisplaySettings.Default.speedUnit, store.settings.first().speedUnit)
+            assertEquals(DisplaySettings.Default.showClockSeconds, store.settings.first().showClockSeconds)
             // Screen is a different section — untouched by a Units reset.
             assertEquals(DriverSide.LEFT, store.settings.first().driverSide)
         }
@@ -541,8 +548,8 @@ class SettingsViewModelTest {
             vm.onAction(SettingsAction.ResetSection(SettingsSectionId.MAP))
             advanceUntilIdle()
 
-            assertEquals(MapBackend.OSM, store.settings.first().mapBackend)
-            assertEquals(16, store.settings.first().mapZoom)
+            assertEquals(DisplaySettings.Default.mapBackend, store.settings.first().mapBackend)
+            assertEquals(DisplaySettings.Default.mapZoom, store.settings.first().mapZoom)
             // Panels is a different section — untouched by a Map reset.
             assertEquals(false, store.settings.first().showMusic)
         }
@@ -558,7 +565,7 @@ class SettingsViewModelTest {
             vm.onAction(SettingsAction.ResetSection(SettingsSectionId.LOCATION))
             advanceUntilIdle()
 
-            assertEquals(LocationQualitySetting.HIGH_ACCURACY, locationStore.settings.first().quality)
+            assertEquals(LocationSettings.Default.quality, locationStore.settings.first().quality)
             // LOCATION owns no DisplayPreferences key, so the display store is untouched.
             assertEquals(11, store.settings.first().mapZoom)
         }
@@ -576,8 +583,8 @@ class SettingsViewModelTest {
             vm.onAction(SettingsAction.ResetSection(SettingsSectionId.PANELS))
             advanceUntilIdle()
 
-            assertEquals(true, store.settings.first().showMusic)
-            assertEquals(false, store.settings.first().musicSpectrum)
+            assertEquals(DisplaySettings.Default.showMusic, store.settings.first().showMusic)
+            assertEquals(DisplaySettings.Default.musicSpectrum, store.settings.first().musicSpectrum)
             assertEquals(emptySet(), calendarPrefs.hiddenCalendarIds.first())
             // Map is a different section — untouched by a Panels reset.
             assertEquals(11, store.settings.first().mapZoom)
@@ -694,37 +701,6 @@ class SettingsViewModelTest {
         }
 
     @Test
-    fun `the navigation rows mirror the navigation store`() =
-        runTest(dispatcher) {
-            val vm = viewModel()
-            backgroundScope.launch { vm.uiState.collect { } }
-            advanceUntilIdle()
-            assertEquals(NavigationSettingsUi.Initial, vm.uiState.value.navigation)
-
-            navigationStore.setSuggestOtherRoutes(false)
-            navigationStore.setRouteRowTime(RouteRowTime.REMAINING)
-            navigationStore.setVehicleOnRouteLine(false)
-            navigationStore.setTurnCard(false)
-            navigationStore.setTurnCardNextAfter(false)
-            navigationStore.setTurnCardStraight(true)
-            navigationStore.setSpokenPrompts(false)
-            advanceUntilIdle()
-
-            assertEquals(
-                NavigationSettingsUi.Initial.copy(
-                    suggestOtherRoutes = false,
-                    routeRowTime = RouteRowTime.REMAINING,
-                    vehicleOnRouteLine = false,
-                    turnCard = false,
-                    turnCardNextAfter = false,
-                    turnCardStraight = true,
-                    spokenPrompts = false,
-                ),
-                vm.uiState.value.navigation,
-            )
-        }
-
-    @Test
     fun `ResetSection(NAVIGATION) resets the navigation store only, leaves the display store alone`() =
         runTest(dispatcher) {
             val vm = viewModel()
@@ -760,8 +736,8 @@ class SettingsViewModelTest {
     fun `glass defaults and setters write to the store`() =
         runTest(dispatcher) {
             val vm = viewModel()
-            assertEquals(16, vm.uiState.value.glassBlurRadius)
-            assertEquals(50, vm.uiState.value.glassTintScale)
+            assertEquals(16, vm.uiState.value.display.glassBlurRadius)
+            assertEquals(50, vm.uiState.value.display.glassTintScale)
             vm.onAction(SettingsAction.SetGlassBlurRadius(12))
             vm.onAction(SettingsAction.SetGlassTintScale(60))
             advanceUntilIdle()
@@ -861,9 +837,11 @@ class SettingsViewModelTest {
     fun `SetMapBackend persists and reflects in state`() =
         runTest(dispatcher) {
             val vm = viewModel()
+            backgroundScope.launch { vm.uiState.collect { } }
             vm.onAction(SettingsAction.SetMapBackend(MapBackend.GOOGLEMAPS))
             advanceUntilIdle()
             assertEquals(MapBackend.GOOGLEMAPS, store.settings.first().mapBackend)
+            assertEquals(MapBackend.GOOGLEMAPS, vm.uiState.value.display.mapBackend)
         }
 
     @Test
@@ -933,26 +911,28 @@ class SettingsViewModelTest {
 
             vm.onAction(SettingsAction.SaveGoogleMapsKey("AIza-test-key"))
             advanceUntilIdle()
-            assertEquals("AIza-test-key", vm.uiState.value.googleMapsApiKey)
-            assertEquals(MapBackend.GOOGLEMAPS, vm.uiState.value.mapBackend)
+            assertEquals("AIza-test-key", vm.uiState.value.display.googleMapsApiKey)
+            assertEquals(MapBackend.GOOGLEMAPS, vm.uiState.value.display.mapBackend)
 
             vm.onAction(SettingsAction.ClearGoogleMapsKey)
             advanceUntilIdle()
-            assertEquals("", vm.uiState.value.googleMapsApiKey)
+            assertEquals("", vm.uiState.value.display.googleMapsApiKey)
         }
 
     @Test
-    fun `SetGoogleMapsMapType and SetGoogleMapsTraffic surface in uiState`() =
+    fun `SetGoogleMapsMapType writes the value to the store`() =
         runTest(dispatcher) {
-            val vm = viewModel()
-            backgroundScope.launch { vm.uiState.collect { } }
+            viewModel().onAction(SettingsAction.SetGoogleMapsMapType(GoogleMapType.SATELLITE))
             advanceUntilIdle()
+            assertEquals(GoogleMapType.SATELLITE, store.settings.first().googleMapsMapType)
+        }
 
-            vm.onAction(SettingsAction.SetGoogleMapsMapType(GoogleMapType.SATELLITE))
-            vm.onAction(SettingsAction.SetGoogleMapsTraffic(true))
+    @Test
+    fun `SetGoogleMapsTraffic writes the value to the store`() =
+        runTest(dispatcher) {
+            viewModel().onAction(SettingsAction.SetGoogleMapsTraffic(true))
             advanceUntilIdle()
-            assertEquals(GoogleMapType.SATELLITE, vm.uiState.value.googleMapsMapType)
-            assertEquals(true, vm.uiState.value.googleMapsTraffic)
+            assertEquals(true, store.settings.first().googleMapsTraffic)
         }
 
     @Test
@@ -961,18 +941,6 @@ class SettingsViewModelTest {
             viewModel().onAction(SettingsAction.SetTripAutoReset(TripAutoResetSetting.OFF))
             advanceUntilIdle()
             assertEquals(TripAutoResetSetting.OFF, locationStore.settings.first().tripAutoReset)
-        }
-
-    @Test
-    fun `SetTripAutoReset surfaces in uiState`() =
-        runTest(dispatcher) {
-            val vm = viewModel()
-            backgroundScope.launch { vm.uiState.collect { } }
-            advanceUntilIdle()
-
-            vm.onAction(SettingsAction.SetTripAutoReset(TripAutoResetSetting.HOURS_12))
-            advanceUntilIdle()
-            assertEquals(TripAutoResetSetting.HOURS_12, vm.uiState.value.tripAutoReset)
         }
 
     @Test
@@ -1270,7 +1238,7 @@ class SettingsViewModelTest {
             backgroundScope.launch { vm.uiState.collect { } }
             advanceUntilIdle()
 
-            assertEquals(false, vm.uiState.value.showMusic)
+            assertEquals(false, vm.uiState.value.display.showMusic)
             assertEquals(UpdatesUiState.Initial, vm.uiState.value.updates)
         }
 
@@ -1285,7 +1253,7 @@ class SettingsViewModelTest {
             backgroundScope.launch { vm.uiState.collect { } }
             advanceUntilIdle()
 
-            assertEquals(false, vm.uiState.value.showMusic)
+            assertEquals(false, vm.uiState.value.display.showMusic)
             assertEquals(UpdatesUiState.Initial, vm.uiState.value.updates)
         }
 
@@ -1824,6 +1792,18 @@ class SettingsViewModelTest {
         assertEquals(false, updateStore.current.autoCheck)
         assertEquals(false, navigationStore.current.rerouteAutomatically)
     }
+
+    // Reads the backing fields rather than a list, so a field added to a settings class later fails here until the
+    // mirror test moves it off its default too.
+    private fun <T : Any> assertEveryFieldOffDefault(
+        changed: T,
+        default: T,
+    ) = changed.javaClass.declaredFields
+        .filterNot { it.isSynthetic || Modifier.isStatic(it.modifiers) }
+        .forEach { field ->
+            field.isAccessible = true
+            assertNotEquals(field.get(default), field.get(changed), "${changed.javaClass.simpleName}.${field.name}")
+        }
 
     // The defaults, holding this state's entered values.
     private fun DisplaySettings.enteredValuesOnly() =

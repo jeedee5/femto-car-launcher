@@ -1,6 +1,5 @@
 package io.github.seijikohara.femto.ui.drawer
 
-import android.content.ComponentName
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -40,7 +38,10 @@ import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.apps.AppEntry
 import io.github.seijikohara.femto.data.apps.DrawerIconSize
 import io.github.seijikohara.femto.data.apps.DrawerLayout
+import io.github.seijikohara.femto.data.apps.key
+import io.github.seijikohara.femto.ui.common.FemtoHorizontalDivider
 import io.github.seijikohara.femto.ui.drawer.components.AlphabetIndexRail
+import io.github.seijikohara.femto.ui.drawer.components.AppItemActions
 import io.github.seijikohara.femto.ui.drawer.components.AppItemMenu
 import io.github.seijikohara.femto.ui.drawer.components.AppListRow
 import io.github.seijikohara.femto.ui.drawer.components.AppTile
@@ -49,10 +50,8 @@ import io.github.seijikohara.femto.ui.drawer.components.FloatingLetterIndicator
 import io.github.seijikohara.femto.ui.drawer.components.IndexRailWidth
 import io.github.seijikohara.femto.ui.drawer.components.PinnedDock
 import io.github.seijikohara.femto.ui.drawer.components.RecentAppsRow
-import io.github.seijikohara.femto.ui.home.components.FemtoHorizontalDivider
 import io.github.seijikohara.femto.ui.theme.FemtoCircularProgressIndicator
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
-import io.github.seijikohara.femto.ui.theme.FemtoIcon
 import io.github.seijikohara.femto.ui.theme.drawerBody
 import kotlinx.coroutines.launch
 
@@ -105,11 +104,7 @@ internal fun AppDrawerContent(
     hidden: Set<String>,
     showHidden: Boolean,
     query: String,
-    onLaunch: (ComponentName) -> Unit,
-    onTogglePin: (ComponentName) -> Unit,
-    onToggleHide: (ComponentName) -> Unit,
-    onOpenAppInfo: (ComponentName) -> Unit,
-    onRequestUninstall: (ComponentName) -> Unit,
+    actions: AppItemActions,
     onReorderPins: (List<String>) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
@@ -124,11 +119,7 @@ internal fun AppDrawerContent(
             showHidden = showHidden,
             query = query,
             recentApps = uiState.recentApps,
-            onLaunch = onLaunch,
-            onTogglePin = onTogglePin,
-            onToggleHide = onToggleHide,
-            onOpenAppInfo = onOpenAppInfo,
-            onRequestUninstall = onRequestUninstall,
+            actions = actions,
             onReorderPins = onReorderPins,
             modifier = modifier,
         )
@@ -159,11 +150,7 @@ private fun ContentState(
     showHidden: Boolean,
     query: String,
     recentApps: List<AppEntry>,
-    onLaunch: (ComponentName) -> Unit,
-    onTogglePin: (ComponentName) -> Unit,
-    onToggleHide: (ComponentName) -> Unit,
-    onOpenAppInfo: (ComponentName) -> Unit,
-    onRequestUninstall: (ComponentName) -> Unit,
+    actions: AppItemActions,
     onReorderPins: (List<String>) -> Unit,
     modifier: Modifier = Modifier,
 ) = Column(modifier = modifier.fillMaxSize()) {
@@ -176,14 +163,9 @@ private fun ContentState(
     // "Show hidden" (the display-options toggle) to reach an Unhide — the dock's
     // pins are independent and stay put. Filter before ranking so a hidden app
     // never surfaces in search results either.
-    val visibleApps =
-        remember(apps, hidden, showHidden) {
-            if (showHidden) apps else apps.filterNot { it.componentName.flattenToString() in hidden }
-        }
+    val visibleApps = remember(apps, hidden, showHidden) { withoutHidden(apps, hidden, showHidden) { it.key } }
     val visibleRecent =
-        remember(recentApps, hidden, showHidden) {
-            if (showHidden) recentApps else recentApps.filterNot { it.componentName.flattenToString() in hidden }
-        }
+        remember(recentApps, hidden, showHidden) { withoutHidden(recentApps, hidden, showHidden) { it.key } }
     // Prefix matches rank before substring matches; an empty query shows everything.
     val matched = remember(visibleApps, query) { filterAndRank(visibleApps, query) { it.label } }
     // Both the Recent row and the A-Z index are browsing aids; they step
@@ -240,11 +222,7 @@ private fun ContentState(
                             iconSize = iconSize,
                             pinnedSet = pinnedSet,
                             hidden = hidden,
-                            onLaunch = onLaunch,
-                            onTogglePin = onTogglePin,
-                            onToggleHide = onToggleHide,
-                            onOpenAppInfo = onOpenAppInfo,
-                            onRequestUninstall = onRequestUninstall,
+                            actions = actions,
                             horizontalPadding = leadingPadding,
                         )
                     }
@@ -259,11 +237,7 @@ private fun ContentState(
                         pinnedSet,
                         hidden,
                         dimensions,
-                        onLaunch,
-                        onTogglePin,
-                        onToggleHide,
-                        onOpenAppInfo,
-                        onRequestUninstall,
+                        actions,
                         modifier = contentModifier,
                         state = gridState,
                         leading = leading,
@@ -277,11 +251,7 @@ private fun ContentState(
                         hidden,
                         dimensions,
                         sectionStarts,
-                        onLaunch,
-                        onTogglePin,
-                        onToggleHide,
-                        onOpenAppInfo,
-                        onRequestUninstall,
+                        actions,
                         modifier = contentModifier,
                         state = listState,
                         leading = leading,
@@ -320,8 +290,8 @@ private fun ContentState(
         PinnedDock(
             apps = dockApps,
             iconSize = iconSize,
-            onLaunch = onLaunch,
-            onUnpin = onTogglePin,
+            onLaunch = actions.launch,
+            onUnpin = actions.togglePin,
             onReorder = onReorderPins,
         )
     }
@@ -333,7 +303,7 @@ private fun ContentState(
 private fun rememberDockApps(
     apps: List<AppEntry>,
     pinned: List<String>,
-): List<AppEntry> = remember(apps, pinned) { resolveByOrder(apps, pinned) { it.componentName.flattenToString() } }
+): List<AppEntry> = remember(apps, pinned) { resolveByOrder(apps, pinned) { it.key } }
 
 // The drawer's leading block: the Recent row (a browsing aid) over a seam and
 // the "All apps" header. Emitted as the app list's first scrolling item (see
@@ -349,11 +319,7 @@ private fun DrawerLeadingSections(
     iconSize: DrawerIconSize,
     pinnedSet: Set<String>,
     hidden: Set<String>,
-    onLaunch: (ComponentName) -> Unit,
-    onTogglePin: (ComponentName) -> Unit,
-    onToggleHide: (ComponentName) -> Unit,
-    onOpenAppInfo: (ComponentName) -> Unit,
-    onRequestUninstall: (ComponentName) -> Unit,
+    actions: AppItemActions,
     horizontalPadding: Dp,
     modifier: Modifier = Modifier,
 ) = Column(modifier = modifier.fillMaxWidth()) {
@@ -363,11 +329,7 @@ private fun DrawerLeadingSections(
             iconSize = iconSize,
             pinned = pinnedSet,
             hidden = hidden,
-            onLaunch = onLaunch,
-            onTogglePin = onTogglePin,
-            onToggleHide = onToggleHide,
-            onOpenAppInfo = onOpenAppInfo,
-            onRequestUninstall = onRequestUninstall,
+            actions = actions,
             horizontalPadding = horizontalPadding,
         )
         FemtoHorizontalDivider()
@@ -389,11 +351,7 @@ private fun GridApps(
     pinnedSet: Set<String>,
     hidden: Set<String>,
     dimensions: DrawerDimensions,
-    onLaunch: (ComponentName) -> Unit,
-    onTogglePin: (ComponentName) -> Unit,
-    onToggleHide: (ComponentName) -> Unit,
-    onOpenAppInfo: (ComponentName) -> Unit,
-    onRequestUninstall: (ComponentName) -> Unit,
+    actions: AppItemActions,
     modifier: Modifier = Modifier,
     state: LazyGridState = rememberLazyGridState(),
     // Full-span leading block (Recent + header) that scrolls with the grid; null
@@ -411,18 +369,14 @@ private fun GridApps(
     if (leading != null) {
         item(span = { GridItemSpan(maxLineSpan) }, key = "drawer-leading", contentType = "leading") { leading() }
     }
-    items(items = apps, key = { it.componentName.flattenToString() }) { entry ->
+    items(items = apps, key = { it.key }) { entry ->
         DrawerAppItem(
             entry = entry,
             layout = DrawerLayout.GRID,
             dimensions = dimensions,
-            isPinned = entry.componentName.flattenToString() in pinnedSet,
-            isHidden = entry.componentName.flattenToString() in hidden,
-            onLaunch = onLaunch,
-            onTogglePin = onTogglePin,
-            onToggleHide = onToggleHide,
-            onOpenAppInfo = onOpenAppInfo,
-            onRequestUninstall = onRequestUninstall,
+            isPinned = entry.key in pinnedSet,
+            isHidden = entry.key in hidden,
+            actions = actions,
         )
     }
 }
@@ -438,11 +392,7 @@ private fun ListApps(
     hidden: Set<String>,
     dimensions: DrawerDimensions,
     sectionStarts: Set<Int>,
-    onLaunch: (ComponentName) -> Unit,
-    onTogglePin: (ComponentName) -> Unit,
-    onToggleHide: (ComponentName) -> Unit,
-    onOpenAppInfo: (ComponentName) -> Unit,
-    onRequestUninstall: (ComponentName) -> Unit,
+    actions: AppItemActions,
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
     // Leading block (Recent + header) that scrolls with the list; null while
@@ -452,7 +402,7 @@ private fun ListApps(
     if (leading != null) {
         item(key = "drawer-leading", contentType = "leading") { leading() }
     }
-    itemsIndexed(items = apps, key = { _, entry -> entry.componentName.flattenToString() }) { index, entry ->
+    itemsIndexed(items = apps, key = { _, entry -> entry.key }) { index, entry ->
         Column {
             if (index in sectionStarts) {
                 InlineLetterMarker(letter = sectionKeyOf(entry.label))
@@ -461,13 +411,9 @@ private fun ListApps(
                 entry = entry,
                 layout = DrawerLayout.LIST,
                 dimensions = dimensions,
-                isPinned = entry.componentName.flattenToString() in pinnedSet,
-                isHidden = entry.componentName.flattenToString() in hidden,
-                onLaunch = onLaunch,
-                onTogglePin = onTogglePin,
-                onToggleHide = onToggleHide,
-                onOpenAppInfo = onOpenAppInfo,
-                onRequestUninstall = onRequestUninstall,
+                isPinned = entry.key in pinnedSet,
+                isHidden = entry.key in hidden,
+                actions = actions,
             )
         }
     }
@@ -495,11 +441,7 @@ private fun DrawerAppItem(
     dimensions: DrawerDimensions,
     isPinned: Boolean,
     isHidden: Boolean,
-    onLaunch: (ComponentName) -> Unit,
-    onTogglePin: (ComponentName) -> Unit,
-    onToggleHide: (ComponentName) -> Unit,
-    onOpenAppInfo: (ComponentName) -> Unit,
-    onRequestUninstall: (ComponentName) -> Unit,
+    actions: AppItemActions,
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -508,7 +450,7 @@ private fun DrawerAppItem(
             DrawerLayout.GRID -> {
                 AppTile(
                     entry = entry,
-                    onClick = { onLaunch(entry.componentName) },
+                    onClick = { actions.launch(entry.componentName) },
                     onLongClick = { menuOpen = true },
                     iconSize = dimensions.gridIconSize,
                     isPinned = isPinned,
@@ -518,7 +460,7 @@ private fun DrawerAppItem(
             DrawerLayout.LIST -> {
                 AppListRow(
                     entry = entry,
-                    onClick = { onLaunch(entry.componentName) },
+                    onClick = { actions.launch(entry.componentName) },
                     onLongClick = { menuOpen = true },
                     iconSize = dimensions.listIconSize,
                     isPinned = isPinned,
@@ -531,10 +473,7 @@ private fun DrawerAppItem(
             isHidden = isHidden,
             expanded = menuOpen,
             onDismiss = { menuOpen = false },
-            onTogglePin = onTogglePin,
-            onToggleHide = onToggleHide,
-            onOpenAppInfo = onOpenAppInfo,
-            onRequestUninstall = onRequestUninstall,
+            actions = actions,
         )
     }
 }
@@ -565,7 +504,7 @@ private fun ErrorState(
                 ),
     ) {
         // Button content defaults to labelLarge, not bodyLarge — already exactly
-        // at the 18sp floor in this type scale, so this is not a drawerBody()
+        // at the 16sp floor in this type scale, so this is not a drawerBody()
         // site despite the visual similarity to its siblings above (verified:
         // the previous fontSize override here was a no-op against that default).
         Text(text = stringResource(R.string.drawer_retry), style = MaterialTheme.typography.labelLarge)

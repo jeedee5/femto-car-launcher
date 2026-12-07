@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.width
+import io.github.seijikohara.femto.testfixtures.DashboardGeometries
 import io.github.seijikohara.femto.testfixtures.fakeAddress
 import io.github.seijikohara.femto.testfixtures.fakeTripState
 import io.github.seijikohara.femto.ui.home.components.SpeedOverlay
@@ -43,22 +44,17 @@ import kotlin.test.assertTrue
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [33], qualifiers = "w853dp-h512dp-mdpi")
+@Config(qualifiers = DashboardGeometries.HEAD_UNIT_853X512)
 class SpeedOverlayWidthTest {
     @get:Rule
     val composeTestRule = createComposeRule()
 
     private var speedMps by mutableStateOf(SINGLE_DIGIT_SPEED_MPS)
     private var address by mutableStateOf(SHORT_ADDRESS)
-    private var startedAtEpochMs by mutableStateOf<Long?>(null)
 
     private fun setOverlay(stressFontSettings: Boolean) {
         composeTestRule.setContent {
-            FemtoTheme(
-                fontBaseSizeSp = if (stressFontSettings) STRESS_BASE_SIZE_SP else DEFAULT_BASE_SIZE_SP,
-                fontWeightStep = if (stressFontSettings) STRESS_WEIGHT_STEP else 0,
-                fontLetterSpacingCentiEm = if (stressFontSettings) STRESS_LETTER_SPACING_CENTI_EM else 0,
-            ) {
+            FemtoTheme(fontWeightStep = if (stressFontSettings) STRESS_WEIGHT_STEP else 0) {
                 Box(modifier = Modifier.testTag(OVERLAY_TAG)) {
                     // Fix timestamps are spaced far apart so the EMA settles on
                     // each new sample within one recomposition (dt >> tau).
@@ -77,7 +73,6 @@ class SpeedOverlayWidthTest {
                                 distanceMeters = 6_400.0,
                                 avgSpeedMs = 11.0,
                                 currentSpeedMs = speedMps.toDouble(),
-                                startedAtEpochMs = startedAtEpochMs,
                             ),
                         speedUnit = SpeedUnit.KILOMETERS_PER_HOUR,
                         is24Hour = true,
@@ -142,10 +137,7 @@ class SpeedOverlayWidthTest {
         // falsifiability guard in overlayWidth(). The reserve MECHANISM's
         // falsification does not depend on the stress level (neutering the
         // sample fails this test at any setting).
-        const val DEFAULT_BASE_SIZE_SP = 16
-        const val STRESS_BASE_SIZE_SP = 16
         const val STRESS_WEIGHT_STEP = 2
-        const val STRESS_LETTER_SPACING_CENTI_EM = 0
 
         // 8 km/h and 100 km/h — a 1-digit vs 3-digit hero under KILOMETERS_PER_HOUR.
         const val SINGLE_DIGIT_SPEED_MPS = 2.2222f

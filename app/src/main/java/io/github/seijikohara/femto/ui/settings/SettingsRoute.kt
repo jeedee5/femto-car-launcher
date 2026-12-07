@@ -1,7 +1,6 @@
 package io.github.seijikohara.femto.ui.settings
 
 import android.Manifest
-import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,7 +11,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.seijikohara.femto.data.common.hasRecordAudioPermission
-import io.github.seijikohara.femto.data.fonts.FontSlot
 
 /**
  * Settings entry point: binds [SettingsViewModel], collects its state, and
@@ -26,22 +24,14 @@ import io.github.seijikohara.femto.data.fonts.FontSlot
 @Composable
 internal fun SettingsRoute(
     onBack: () -> Unit,
-    onOpenNotificationAccess: () -> Unit,
-    onOpenSystemSettings: () -> Unit,
-    onOpenFontPicker: (FontSlot) -> Unit,
-    onOpenOfflineRegions: () -> Unit,
-    onOpenRoutingData: () -> Unit,
-    onOpenDiagnostics: () -> Unit,
-    onOpenLicenses: () -> Unit,
-    onOpenDocument: (SettingsDocument) -> Unit,
+    destinations: SettingsDestinations,
     modifier: Modifier = Modifier,
     // Opened by the dashboard's update prompt: open on Updates and start the
     // one-tap update there.
     startUpdate: Boolean = false,
 ) {
     val context = LocalContext.current
-    val viewModel: SettingsViewModel =
-        viewModel(factory = SettingsViewModelFactory(context.applicationContext as Application))
+    val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModelFactory)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
     // The spectrum's Visualizer sits behind the RECORD_AUDIO runtime grant.
@@ -74,7 +64,7 @@ internal fun SettingsRoute(
     val onAction =
         rememberInstallGrantedActions(
             onAction = viewModelAction,
-            onUnavailable = { onOpenDocument(SettingsDocument.RELEASE_PAGE) },
+            onUnavailable = { destinations.openDocument(SettingsDocument.RELEASE_PAGE) },
             startUpdate = startUpdate,
         )
     // The one-tap update installs its verified download the way the install tap
@@ -85,14 +75,7 @@ internal fun SettingsRoute(
         uiState = uiState,
         onAction = onAction,
         onBack = onBack,
-        onOpenNotificationAccess = onOpenNotificationAccess,
-        onOpenSystemSettings = onOpenSystemSettings,
-        onOpenFontPicker = onOpenFontPicker,
-        onOpenOfflineRegions = onOpenOfflineRegions,
-        onOpenRoutingData = onOpenRoutingData,
-        onOpenDiagnostics = onOpenDiagnostics,
-        onOpenLicenses = onOpenLicenses,
-        onOpenDocument = onOpenDocument,
+        destinations = destinations,
         modifier = modifier,
         initialCategory = SettingsCategoryId.UPDATES.takeIf { startUpdate },
     )

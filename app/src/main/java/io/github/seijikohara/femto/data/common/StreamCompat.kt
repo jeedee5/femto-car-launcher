@@ -24,7 +24,10 @@ internal fun InputStream.readUpTo(limit: Int): ByteArray {
     return out.toByteArray()
 }
 
-/** Fill [buffer] from [offset] with up to [length] bytes; return how many were read (readNBytes(byte[], int, int) semantics). */
+/**
+ * Fill [buffer] from [offset] with up to [length] bytes; return how many were read
+ * (readNBytes(byte[], int, int) semantics).
+ */
 internal fun InputStream.readInto(
     buffer: ByteArray,
     offset: Int,

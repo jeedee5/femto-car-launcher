@@ -7,12 +7,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import io.github.seijikohara.femto.data.common.LenientJson
 import io.github.seijikohara.femto.data.common.catchIoAsDefaults
 import io.github.seijikohara.femto.data.common.editOrLog
+import io.github.seijikohara.femto.data.common.resetOnCorruption
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 
 private const val TAG = "SavedPlacesPreferences"
 
@@ -56,8 +57,7 @@ internal const val MAX_PLACE_NAME_LENGTH = 60
  * Cut [text] to [MAX_PLACE_NAME_LENGTH] without leaving half a surrogate pair at the end. The panel's field and
  * [placeNameOrNull] share it, so what the field lets through is what the store keeps.
  */
-internal fun capPlaceName(text: String): String =
-    text.take(MAX_PLACE_NAME_LENGTH).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+internal fun capPlaceName(text: String): String = text.takeWhole(MAX_PLACE_NAME_LENGTH)
 
 /**
  * The name to store for a place saved as [label]: [name] trimmed and capped, or null when nothing is left or it
@@ -74,18 +74,14 @@ internal fun placeNameOrNull(
         ?.takeIf { it.isNotEmpty() && it != label }
 
 /**
- * The DataStore file name. The backup and data-extraction rules exclude
+ * The DataStore file name. The data-extraction rules exclude
  * `datastore/<name>.preferences_pb`, so a rename must move those rules too.
  */
 internal const val SAVED_PLACES_STORE_NAME = "saved_places"
 
 // Internal (not private): SavedPlacesPreferencesTest seeds and clears the raw store.
 internal val Context.savedPlacesDataStore: DataStore<Preferences> by
-    preferencesDataStore(name = SAVED_PLACES_STORE_NAME)
-
-// ignoreUnknownKeys: a later build may add fields, and a downgrade must still
-// read the places it understands.
-private val PlacesJson = Json { ignoreUnknownKeys = true }
+    preferencesDataStore(name = SAVED_PLACES_STORE_NAME, corruptionHandler = resetOnCorruption(TAG))
 
 /**
  * The destination panel's saved places, in insertion order (newest last, so a
@@ -136,7 +132,7 @@ internal class SavedPlacesPreferences(
         context.savedPlacesDataStore.editOrLog(TAG) { prefs ->
             prefs.placesOrNull()?.let { current ->
                 val id = maxOf(prefs[NEXT_ID_KEY] ?: 1L, (current.maxOfOrNull { it.id } ?: 0L) + 1)
-                prefs[PLACES_KEY] = PlacesJson.encodeToString(current + SavedPlace(id, label, target))
+                prefs[PLACES_KEY] = LenientJson.encodeToString(current + SavedPlace(id, label, target))
                 prefs[NEXT_ID_KEY] = id + 1
             }
         }
@@ -145,7 +141,7 @@ internal class SavedPlacesPreferences(
     override suspend fun delete(id: Long) {
         context.savedPlacesDataStore.editOrLog(TAG) { prefs ->
             prefs.placesOrNull()?.let { current ->
-                prefs[PLACES_KEY] = PlacesJson.encodeToString(current.filterNot { it.id == id })
+                prefs[PLACES_KEY] = LenientJson.encodeToString(current.filterNot { it.id == id })
             }
         }
     }
@@ -162,7 +158,7 @@ internal class SavedPlacesPreferences(
                 .placesOrNull()
                 ?.takeIf { current -> current.any { it.id == id } }
                 ?.let { current ->
-                    prefs[PLACES_KEY] = PlacesJson.encodeToString(
+                    prefs[PLACES_KEY] = LenientJson.encodeToString(
                         current.map { if (it.id == id) it.copy(name = placeNameOrNull(name, it.label)) else it },
                     )
                 }
@@ -188,6 +184,6 @@ internal class SavedPlacesPreferences(
 
 // The log names the failure class only: the stored text is location data.
 private fun storedPlacesOrNull(json: String): List<SavedPlace>? =
-    runCatching { PlacesJson.decodeFromString<List<SavedPlace>>(json) }
+    runCatching { LenientJson.decodeFromString<List<SavedPlace>>(json) }
         .onFailure { Log.w(TAG, "saved places unreadable: ${it.javaClass.simpleName}") }
         .getOrNull()

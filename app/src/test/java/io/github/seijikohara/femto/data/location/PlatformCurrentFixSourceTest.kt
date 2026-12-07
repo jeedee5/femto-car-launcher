@@ -17,14 +17,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 // The source hands the platform a direct executor, so a simulated fix resumes the request inside simulateLocation and
 // the test scheduler only has to run the continuation.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class PlatformCurrentFixSourceTest {
     private val application: Application = ApplicationProvider.getApplicationContext()
     private val locationManager: LocationManager = checkNotNull(application.getSystemService())
@@ -173,9 +171,9 @@ class PlatformCurrentFixSourceTest {
         }
 
     // How many requests each provider still holds, in LocationProviders' order: the shadow keeps a request for the
-    // current location among a provider's listeners until it is answered or cancelled.
+    // current location among a provider's requests until it is answered or cancelled.
     private fun pendingRequests(): List<Int> =
-        LocationProviders.map { shadowOf(locationManager).getLocationUpdateListeners(it).size }
+        LocationProviders.map { shadowOf(locationManager).getLocationRequests(it).size }
 
     private fun simulateFix(
         provider: String,

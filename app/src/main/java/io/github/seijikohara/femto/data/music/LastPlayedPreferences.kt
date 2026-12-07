@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.seijikohara.femto.data.common.catchIoAsDefaults
 import io.github.seijikohara.femto.data.common.editOrLog
+import io.github.seijikohara.femto.data.common.resetOnCorruption
 import io.github.seijikohara.femto.data.common.setOrRemove
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -34,13 +35,16 @@ internal interface LastPlayedStore {
 }
 
 /**
- * The DataStore file name. The backup and data-extraction rules exclude
+ * The DataStore file name. The data-extraction rules exclude
  * `datastore/<name>.preferences_pb`, so a rename must move those rules too.
  */
 internal const val LAST_PLAYED_STORE_NAME = "music_resume"
 
 // Internal (not private): LastPlayedPreferencesTest clears the raw store between tests.
-internal val Context.lastPlayedDataStore: DataStore<Preferences> by preferencesDataStore(name = LAST_PLAYED_STORE_NAME)
+internal val Context.lastPlayedDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = LAST_PLAYED_STORE_NAME,
+    corruptionHandler = resetOnCorruption(TAG),
+)
 
 /**
  * DataStore-backed [LastPlayedStore]. A title and an artist are personal data: the file stays on the device, out of

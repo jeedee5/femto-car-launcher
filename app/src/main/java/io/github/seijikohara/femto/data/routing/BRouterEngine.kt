@@ -1,11 +1,13 @@
 package io.github.seijikohara.femto.data.routing
 
+import android.util.Log
 import btools.router.FormatJson
 import btools.router.OsmTrack
 import btools.router.RoutingContext
 import btools.router.RoutingEngine
 import btools.router.RoutingParamCollector
-import io.github.seijikohara.femto.data.common.ATOMIC_WRITE_TEMP_SUFFIX
+import io.github.seijikohara.femto.data.common.allOrNull
+import io.github.seijikohara.femto.data.common.atomicTempSibling
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -14,6 +16,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import java.io.File
+
+private const val TAG = "BRouterEngine"
 
 private const val TURN_INSTRUCTION_MODE = 2
 
@@ -96,18 +100,25 @@ private class BRouterSearch(
     private fun turnsOrNull(track: OsmTrack): List<EngineTurn>? =
         track
             .takeIf { routingContext.turnInstructionMode == TURN_INSTRUCTION_MODE }
-            ?.let { runCatching { brouterTurnsOrNull(FormatJson(routingContext).format(it)) }.getOrNull() }
+            ?.let {
+                runCatching { brouterTurnsOrNull(FormatJson(routingContext).format(it)) }
+                    .onFailure { e -> Log.w(TAG, "turn hints not formatted: ${e.javaClass.simpleName}") }
+                    .getOrNull()
+            }
 
     // A reference only saves time on the next search, so one that cannot be written is left out rather than failing
     // the route. The rename keeps a half-written file from ever standing as a reference.
     private fun writeReference(target: File) {
         val raw = engine.foundRawTrack ?: return
         val reference = if (alternativeIndex == 0) raw else alternativeReference(raw)
-        val temp = File(target.parentFile, target.name + ATOMIC_WRITE_TEMP_SUFFIX)
+        val temp = target.atomicTempSibling()
         runCatching {
             reference.writeBinary(temp.path)
             check(temp.renameTo(target)) { "could not rename $temp" }
-        }.onFailure { temp.delete() }
+        }.onFailure {
+            temp.delete()
+            Log.w(TAG, "route reference not written: ${it.javaClass.simpleName}")
+        }
     }
 
     // For a later alternative, BRouter's raw track is still the best route's, computed first on the way. The found
@@ -145,22 +156,21 @@ internal fun brouterTurnsOrNull(json: String): List<EngineTurn>? =
             null -> emptyList()
             else -> turnRowsOrNull(hints.jsonArray)
         }
-    }.getOrNull()
+    }.onFailure { Log.w(TAG, "turn hints not read: ${it.javaClass.simpleName}") }
+        .getOrNull()
 
 // All or nothing: a list with a silent gap would make a later turn card skip a turn. The distance, the fourth field,
 // is not kept.
 private fun turnRowsOrNull(rows: JsonArray): List<EngineTurn>? =
     rows
         .map { (it as? JsonArray)?.toEngineTurnOrNull() }
-        .takeIf { null !in it }
-        ?.requireNoNulls()
+        .allOrNull()
 
 // Modes other than 2 append a string to the five numbers, which is tolerated.
 private fun JsonArray.toEngineTurnOrNull(): EngineTurn? =
     takeIf { size >= 5 }
         ?.let { row -> listOf(0, 1, 2, 4).map { row[it].wholeNumberOrNull() } }
-        ?.takeIf { null !in it }
-        ?.requireNoNulls()
+        ?.allOrNull()
         ?.let { (positionIndex, command, exitNumber, angleDegrees) ->
             EngineTurn(positionIndex, command, exitNumber, angleDegrees)
         }

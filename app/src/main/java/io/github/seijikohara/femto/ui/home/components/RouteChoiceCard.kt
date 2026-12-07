@@ -47,6 +47,9 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
 import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.routing.CANDIDATE_COUNT
+import io.github.seijikohara.femto.ui.common.GlassConfig
+import io.github.seijikohara.femto.ui.common.TextButtonTouchTarget
+import io.github.seijikohara.femto.ui.common.glassChrome
 import io.github.seijikohara.femto.ui.home.CandidateSummary
 import io.github.seijikohara.femto.ui.home.RouteChoiceState
 import io.github.seijikohara.femto.ui.locale.SpeedUnit
@@ -118,7 +121,6 @@ internal fun RouteChoiceCard(
         // both layers format at the same width and a width change alone re-formats in place.
         Motion.ContentCrossfade(
             targetState = tiles,
-            tier = Motion.tier(MaterialTheme.motionScheme),
             label = "routeChoiceTiles",
             modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
         ) { shown ->

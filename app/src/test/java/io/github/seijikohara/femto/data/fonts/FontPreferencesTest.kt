@@ -6,7 +6,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 
 // Robolectric hands each test method a fresh Application, but the
@@ -18,17 +17,7 @@ import kotlin.test.assertEquals
 // (FontPreferences.selection does nothing more than pass the raw stored
 // String through FontSource.fromPersisted).
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class FontPreferencesTest {
-    @Test
-    fun `an empty store reads the system default for both slots`() =
-        runTest {
-            val store = FontPreferences(ApplicationProvider.getApplicationContext())
-            store.resetToDefaults()
-
-            assertEquals(FontSelection.System, store.selection.first())
-        }
-
     @Test
     fun `setSource round-trips a Google Fonts and a system font selection per slot`() =
         runTest {

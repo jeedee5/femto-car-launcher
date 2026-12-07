@@ -10,13 +10,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
-import io.github.seijikohara.femto.data.display.MotionTier
+import io.github.seijikohara.femto.ui.common.GlassConfig
+import io.github.seijikohara.femto.ui.common.glassChrome
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import io.github.seijikohara.femto.ui.theme.Motion
 import io.github.seijikohara.femto.ui.theme.PreviewLightDark
-import io.github.seijikohara.femto.ui.theme.bigNumber
-import io.github.seijikohara.femto.ui.theme.normalWeight
+import io.github.seijikohara.femto.ui.theme.dashboardHeroNumber
 import io.github.seijikohara.femto.ui.theme.singleLineBox
 import kotlinx.coroutines.delay
 import java.time.Clock
@@ -33,12 +33,8 @@ private val ClockFormatter24NoSeconds = DateTimeFormatter.ofPattern("HH:mm")
 private val ClockFormatter12NoSeconds = DateTimeFormatter.ofPattern("hh:mm")
 
 /**
- * Glass overlay anchored to the map pane's top-right corner.
- *
- * Time only — date / weekday / month are owned by [CalendarCard] in the
- * right pane. Background follows the mockup's `.glass-bg` token
- * (translucent surface container + 1 dp outline) so the overlay reads as
- * frosted glass over the map tiles below.
+ * Glass time overlay; the dashboard places it (`DashboardOverlays`). Time
+ * only — the date lives in [CalendarCard].
  *
  * The overlay self-times with a local [produceState] loop so the recomposition
  * is scoped to this `Text` alone. The shared minute-resolution `ClockTick`
@@ -53,7 +49,6 @@ internal fun ClockOverlay(
     showSeconds: Boolean = true,
     hazeState: HazeState = rememberHazeState(),
     glassConfig: GlassConfig = GlassConfig(),
-    motionTier: MotionTier = MotionTier.STANDARD,
     clock: Clock = Clock.systemDefaultZone(),
 ) {
     val now by produceState(initialValue = LocalTime.now(clock), showSeconds) {
@@ -79,7 +74,6 @@ internal fun ClockOverlay(
     val timeText = now.format(formatter)
     Motion.ContentCrossfade(
         targetState = timeText,
-        tier = motionTier,
         label = "clock",
         // Glass chrome + padding stay on the stable outer frame so only the time
         // text crossfades inside it, rather than dissolving the whole glass card.
@@ -100,10 +94,7 @@ internal fun ClockOverlay(
         // singleLineBox clamp plus the CardPaddingCompact inset above keep its
         // ink on the same line as the calendar day and weather temperature
         // (the shared hero-row contract; see CalendarCard.Head / WeatherCard.Head).
-        val style = MaterialTheme.typography.bigNumber(
-            size = FemtoDimens.Text4Xl,
-            weight = MaterialTheme.typography.normalWeight,
-        )
+        val style = MaterialTheme.typography.dashboardHeroNumber()
         Text(
             text = text,
             style = style,

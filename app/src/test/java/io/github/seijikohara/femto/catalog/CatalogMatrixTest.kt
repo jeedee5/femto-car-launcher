@@ -60,24 +60,11 @@ class CatalogMatrixTest {
     @Test
     fun null_filter_keeps_everything() = assertEquals(CatalogMatrix.entries, CatalogMatrix.entries(null))
 
-    @Test
-    fun manifest_round_trips_through_json() {
-        val manifest =
-            CatalogMatrix.manifest(
-                entries = CatalogMatrix.entries.take(3),
-                generatedAt = Instant.parse("2026-09-20T12:00:00Z"),
-                gitSha = "abc1234",
-            )
-        val decoded = Json.decodeFromString<CatalogManifest>(
-            CatalogJson.encodeToString(CatalogManifest.serializer(), manifest),
-        )
-        assertEquals(manifest, decoded)
-    }
-
-    // The round trip above cannot catch a missing schemaVersion: decoding fills the
-    // default back in. The site reads the text, so the text must carry it. Parsing
-    // back into a JsonElement (rather than matching the substring) pins the
-    // contract independent of CatalogJson's prettyPrint spacing.
+    // The site reads the text, so the text must carry every field: a round trip
+    // through the decoder cannot catch a field left out of it (a missing
+    // schemaVersion, a field turned @Transient), because decoding fills the
+    // default back in. Parsing back into a JsonElement (rather than matching the
+    // substring) pins the contract independent of CatalogJson's prettyPrint spacing.
     @Test
     fun manifest_json_carries_the_schema_version() {
         val text =
@@ -89,15 +76,52 @@ class CatalogMatrixTest {
                     "abc1234",
                 ),
             )
-        assertEquals(
-            1,
-            Json
-                .parseToJsonElement(text)
-                .jsonObject["schemaVersion"]
-                ?.jsonPrimitive
-                ?.int,
-        )
+        val manifest = Json.parseToJsonElement(text).jsonObject
+        assertEquals(setOf("schemaVersion", "generatedAt", "gitSha", "axes", "entries"), manifest.keys)
+        assertEquals(1, manifest["schemaVersion"]?.jsonPrimitive?.int)
     }
+
+    // The docs importer's test reads the same file (docs/scripts/import-catalog.test.ts),
+    // so a manifest field renamed or retyped on one side alone fails one of the two
+    // tests instead of the docs deploy. Compared as JSON trees, so the fixture's
+    // formatting is free.
+    @Test
+    fun manifest_json_matches_the_fixture_the_docs_importer_reads() =
+        assertEquals(
+            checkNotNull(javaClass.getResourceAsStream("/generator-manifest.json")) {
+                "generator-manifest.json is missing from the test resources"
+            }.bufferedReader().use { Json.parseToJsonElement(it.readText()) },
+            CatalogJson.encodeToJsonElement(
+                CatalogManifest.serializer(),
+                CatalogManifest(
+                    generatedAt = "2026-09-20T12:00:00Z",
+                    gitSha = "abc1234",
+                    axes =
+                        listOf(
+                            CatalogAxis(
+                                "geometry",
+                                "Geometry",
+                                listOf(CatalogAxisValue("floor-800x480", "Floor 800×480")),
+                            ),
+                            CatalogAxis(
+                                "scale",
+                                "Display size",
+                                listOf(CatalogAxisValue("small", "Small"), CatalogAxisValue("medium", "Medium")),
+                            ),
+                        ),
+                    entries =
+                        listOf("small", "medium").map { scale ->
+                            CatalogManifestEntry(
+                                id = "floor-800x480__$scale",
+                                file = "img/floor-800x480__$scale.png",
+                                widthDp = 800,
+                                heightDp = 480,
+                                values = mapOf("geometry" to "floor-800x480", "scale" to scale),
+                            )
+                        },
+                ),
+            ),
+        )
 
     @Test
     fun manifest_describes_axes_values_and_entries() {

@@ -1,17 +1,18 @@
 package io.github.seijikohara.femto.data.geocoding
 
 import android.util.Log
+import io.github.seijikohara.femto.data.common.LenientJson
+import io.github.seijikohara.femto.data.common.await
+import io.github.seijikohara.femto.data.common.download.requestTo
+import io.github.seijikohara.femto.data.common.runCatchingUnlessCancelled
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.util.Locale
-import kotlin.coroutines.cancellation.CancellationException
 
 private const val TAG = "NominatimApi"
 
@@ -39,14 +40,12 @@ internal class NominatimApi(
     private val apiKey: String? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     suspend fun reverse(
         lat: Double,
         lon: Double,
     ): NominatimResponse? =
         withContext(ioDispatcher) {
-            runCatching {
+            runCatchingUnlessCancelled(onFailure = { Log.w(TAG, "reverse geocode failed", it) }) {
                 val url =
                     baseUrl
                         .toHttpUrl()
@@ -59,34 +58,22 @@ internal class NominatimApi(
                         .addQueryParameter("lon", lon.toString())
                         .apply { apiKey?.let { addQueryParameter("key", it) } }
                         .build()
-                val request =
-                    Request
-                        .Builder()
-                        .url(url)
-                        .header("User-Agent", userAgent)
-                        .build()
-                client.newCall(request).execute().use { response ->
+                val request = requestTo(url.toString(), userAgent).build()
+                client.newCall(request).await().use { response ->
                     if (!response.isSuccessful) {
                         // 429 in particular signals a Nominatim usage-policy
                         // violation and must leave a trail, not a silent null.
                         Log.w(TAG, "reverse geocode HTTP ${response.code}")
                         return@use null
                     }
-                    json.decodeFromString<NominatimResponse>(response.body.string())
+                    LenientJson.decodeFromString<NominatimResponse>(response.body.string())
                 }
-            }.onFailure {
-                // runCatching also traps cancellation; rethrow so a cancelled
-                // call propagates instead of logging as a phantom outage
-                // (matches ReverseGeocoderRepository).
-                if (it is CancellationException) throw it
-                Log.w(TAG, "reverse geocode failed", it)
             }.getOrNull()
         }
 
     @Serializable
     data class NominatimResponse(
         val address: NominatimAddress? = null,
-        @SerialName("display_name") val displayName: String? = null,
     )
 
     @Serializable
@@ -111,8 +98,6 @@ internal class NominatimApi(
         @SerialName("city_block") val cityBlock: String? = null,
         val residential: String? = null,
         @SerialName("ISO3166-2-lvl4") val isoLvl4: String? = null,
-        val postcode: String? = null,
-        val country: String? = null,
         @SerialName("country_code") val countryCode: String? = null,
     )
 }

@@ -7,14 +7,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.seijikohara.femto.data.music.MusicCardState
+import io.github.seijikohara.femto.testfixtures.MainLooperDrainRule
 import io.github.seijikohara.femto.testfixtures.ScreenshotCompareOptions
+import io.github.seijikohara.femto.testfixtures.endIdle
 import io.github.seijikohara.femto.testfixtures.fakeLastPlayedState
 import io.github.seijikohara.femto.testfixtures.fakeOverflowingNowPlaying
+import io.github.seijikohara.femto.testfixtures.goldenPath
 import io.github.seijikohara.femto.ui.home.components.MusicCard
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import org.junit.Rule
@@ -31,13 +34,16 @@ import org.robolectric.annotation.GraphicsMode
  * meta column so the two branches actually differ.
  *
  * Captured through a paused clock (see [capture]) because the scroll never ends.
- * Also holds the card offering the last played track, in light and dark.
+ * Also holds the card offering the last played track, in light and dark, and
+ * the two idle states.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [33])
 class MusicCardScreenshotTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val mainLooperDrain = MainLooperDrainRule()
+
+    @get:Rule(order = 1)
     val rule = createComposeRule()
 
     private val longTrack = fakeOverflowingNowPlaying()
@@ -87,6 +93,37 @@ class MusicCardScreenshotTest {
     @Config(qualifiers = "w360dp-h640dp-mdpi")
     fun music_card_last_played_dark() = capture("music-card-last-played-dark", darkTheme = true) { LastPlayedCard() }
 
+    // The two idle states, each an icon over a call to action and its hint at
+    // the Playing card's height: connect while the permission is missing, and
+    // nothing playing once no session is active. Neither runs an animation, so
+    // each test ends idle.
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-mdpi")
+    fun music_card_connect() {
+        capture("music-card-connect") { IdleCard(MusicCardState.NeedsPermission) }
+        rule.endIdle()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-mdpi")
+    fun music_card_nothing_playing() {
+        capture("music-card-nothing-playing") { IdleCard(MusicCardState.NoActiveSession) }
+        rule.endIdle()
+    }
+
+    @Composable
+    private fun IdleCard(state: MusicCardState) =
+        MusicCard(
+            state = state,
+            onCommand = {},
+            onConnect = {},
+            onLaunchSource = {},
+            onExpand = {},
+            onPlay = {},
+            onResume = {},
+            modifier = Modifier.width(320.dp),
+        )
+
     @Composable
     private fun LastPlayedCard() =
         MusicCard(
@@ -128,7 +165,7 @@ class MusicCardScreenshotTest {
         }
         rule.mainClock.advanceTimeByFrame()
         rule.onRoot().captureRoboImage(
-            filePath = "src/test/screenshots/$name.png",
+            filePath = goldenPath(name),
             roborazziOptions = ScreenshotCompareOptions,
         )
     }

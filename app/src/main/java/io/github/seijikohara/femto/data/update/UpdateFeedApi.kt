@@ -2,16 +2,19 @@ package io.github.seijikohara.femto.data.update
 
 import android.util.Log
 import io.github.seijikohara.femto.data.common.HTTP_TOO_MANY_REQUESTS
+import io.github.seijikohara.femto.data.common.await
+import io.github.seijikohara.femto.data.common.awaitUse
+import io.github.seijikohara.femto.data.common.download.FileWriteException
+import io.github.seijikohara.femto.data.common.download.copyChunks
+import io.github.seijikohara.femto.data.common.download.openForWriting
+import io.github.seijikohara.femto.data.common.download.requestTo
+import io.github.seijikohara.femto.data.common.retryAfterMsOrNull
+import io.github.seijikohara.femto.data.common.syncToDiskCatching
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
 import java.net.HttpURLConnection
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -25,11 +28,6 @@ private const val MANIFEST_ASSET_NAME = "femto-car-launcher-update.json"
 // does not send), wait a minute: GitHub's rate-limit guidance asks for at
 // least that.
 private const val RATE_LIMIT_FALLBACK_MS = 60_000L
-
-// A longer Retry-After is taken as a day: far beyond any wait GitHub asks for,
-// and it keeps the conversion to milliseconds from overflowing into a horizon
-// in the past.
-private const val MAX_RETRY_AFTER_SECONDS = 24L * 60 * 60
 
 /**
  * The largest manifest body read. A manifest is a few hundred bytes; a body
@@ -99,25 +97,22 @@ internal class UpdateFeedApi(
     private val userAgent: String,
     // Injectable clock for the rate-limit horizon (mirrors MetNorwayApi).
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : UpdateFeed {
     // Epoch-millis horizon announced by a 403 / 429; no lookup leaves before it.
     @Volatile
     private var retryAfterUntilMs: Long? = null
 
     override suspend fun latest(channel: UpdateChannel): FeedResult =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val suppressedUntil = retryAfterUntilMs
             if (suppressedUntil != null && nowMs() < suppressedUntil) {
                 Log.w(TAG, "manifest lookup suppressed for another ${(suppressedUntil - nowMs()) / 1000}s")
                 return@withContext FeedResult.Unavailable(UpdateFailure.RATE_LIMITED)
             }
             runCatching {
-                val request = Request
-                    .Builder()
-                    .url(manifestUrl(channel))
-                    .header("User-Agent", userAgent)
-                    .build()
-                client.newCall(request).execute().use { response ->
+                val request = requestTo(manifestUrl(channel), userAgent).build()
+                client.newCall(request).await().use { response ->
                     when {
                         response.code == HttpURLConnection.HTTP_NOT_FOUND -> {
                             Log.i(TAG, "no manifest published for ${channel.id}")
@@ -126,14 +121,7 @@ internal class UpdateFeedApi(
 
                         response.code == HttpURLConnection.HTTP_FORBIDDEN ||
                             response.code == HTTP_TOO_MANY_REQUESTS -> {
-                            val waitMs =
-                                response
-                                    .header("Retry-After")
-                                    ?.trim()
-                                    ?.toLongOrNull()
-                                    ?.takeIf { it >= 0 }
-                                    ?.coerceAtMost(MAX_RETRY_AFTER_SECONDS)
-                                    ?.let { it * 1000 } ?: RATE_LIMIT_FALLBACK_MS
+                            val waitMs = response.retryAfterMsOrNull() ?: RATE_LIMIT_FALLBACK_MS
                             retryAfterUntilMs = nowMs() + waitMs
                             Log.w(TAG, "manifest HTTP ${response.code}; lookups paused for ${waitMs / 1000}s")
                             FeedResult.Unavailable(UpdateFailure.RATE_LIMITED)
@@ -179,27 +167,36 @@ internal class UpdateFeedApi(
         expectedSize: Long,
         onProgress: (Float) -> Unit,
     ): DownloadResult =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val part = File(target.parentFile, target.name + ".part")
             runCatching {
-                val request = Request
-                    .Builder()
-                    .url(url)
-                    .header("User-Agent", userAgent)
-                    .build()
-                client.newCall(request).execute().use { response ->
+                val request = requestTo(url, userAgent).build()
+                client.newCall(request).awaitUse { response ->
                     if (!response.isSuccessful) {
                         Log.w(TAG, "download HTTP ${response.code}")
-                        return@use DownloadResult.Failed(UpdateFailure.NETWORK)
+                        return@awaitUse DownloadResult.Failed(UpdateFailure.NETWORK)
                     }
-                    storing {
-                        target.parentFile?.mkdirs()
-                        part.outputStream()
-                    }.use { output -> copyCapped(response.body.byteStream(), output, expectedSize, onProgress) }
-                    if (part.renameTo(target)) {
+                    // At most one byte past expectedSize: that byte already proves
+                    // the body cannot match the manifest, and reading on would only
+                    // fill storage (the caller's size check rejects the file).
+                    openForWriting(part, append = false).use { output ->
+                        response.body.byteStream().copyChunks(
+                            output,
+                            limit = expectedSize + 1,
+                            onChunk = percentReporter(expectedSize, onProgress),
+                        )
+                    }
+                    // Synced first: a head unit stops by losing power, and a
+                    // rename can reach the disk before the bytes it names.
+                    val synced =
+                        part
+                            .syncToDiskCatching()
+                            .onFailure { Log.w(TAG, "${part.name} not synced: ${it.javaClass.simpleName}") }
+                            .isSuccess
+                    if (synced && part.renameTo(target)) {
                         DownloadResult.Saved
                     } else {
-                        Log.w(TAG, "rename to ${target.name} failed")
+                        if (synced) Log.w(TAG, "rename to ${target.name} failed")
                         DownloadResult.Failed(UpdateFailure.STORAGE)
                     }
                 }
@@ -213,7 +210,7 @@ internal class UpdateFeedApi(
                     Log.w(TAG, "download failed", it)
                 }.getOrElse { failure ->
                     DownloadResult.Failed(
-                        if (failure is StorageException) UpdateFailure.STORAGE else UpdateFailure.NETWORK,
+                        if (failure is FileWriteException) UpdateFailure.STORAGE else UpdateFailure.NETWORK,
                     )
                 }
         }
@@ -258,44 +255,17 @@ internal fun releasePageUrl(
         }
     }
 
-// Marks an IOException from the local file side: a full disk or an unwritable
-// directory is this device's problem, not an outage, and is reported as such.
-// Internal, like copyCapped, so the read/write split is JVM-unit-testable: a
-// full disk cannot be staged in a unit test.
-internal class StorageException(
-    cause: IOException,
-) : IOException(cause)
-
-private inline fun <T> storing(block: () -> T): T =
-    try {
-        block()
-    } catch (e: IOException) {
-        throw StorageException(e)
-    }
-
-// Copies at most one byte past [expectedSize]: that byte already proves the
-// body cannot match the manifest, and reading on would only fill storage (the
-// caller's size check rejects the file). Reads fail as the network, writes as
-// storage.
-internal suspend fun copyCapped(
-    input: InputStream,
-    output: OutputStream,
+// Turns the copied byte count into the fraction of [expectedSize], reported at
+// most once per percent. The copy may run one byte past [expectedSize], so the
+// percent stops at 100; an [expectedSize] of 0 divides by 1.
+private fun percentReporter(
     expectedSize: Long,
     onProgress: (Float) -> Unit,
-) {
-    val limit = expectedSize + 1
+): (copiedBytes: Long) -> Unit {
     val total = expectedSize.coerceAtLeast(1)
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-    var copied = 0L
+    // Mutable because each chunk's callback compares against the last report.
     var reportedPercent = -1L
-    while (copied < limit) {
-        // A blocking read ignores cancellation; checking per chunk lets a
-        // cancelled download stop instead of streaming on to the end.
-        currentCoroutineContext().ensureActive()
-        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - copied).toInt())
-        if (read == -1) break
-        storing { output.write(buffer, 0, read) }
-        copied += read
+    return { copied ->
         val percent = (copied * 100 / total).coerceAtMost(100)
         if (percent != reportedPercent) {
             reportedPercent = percent

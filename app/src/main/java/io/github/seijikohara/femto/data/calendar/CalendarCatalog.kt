@@ -1,11 +1,10 @@
 package io.github.seijikohara.femto.data.calendar
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.provider.CalendarContract
 import androidx.compose.runtime.Immutable
-import androidx.core.content.ContextCompat
+import io.github.seijikohara.femto.data.common.hasReadCalendarPermission
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -29,22 +28,19 @@ internal data class CalendarCatalogState(
 /** Reads the set of device calendars the user could choose to show or hide. */
 internal class CalendarCatalog(
     private val context: Context,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     fun availableCalendarsFlow(): Flow<CalendarCatalogState> =
         calendarChangeFlow(context)
             .onStart { emit(Unit) }
             .map {
-                val hasAccess = hasPermission()
+                val hasAccess = context.hasReadCalendarPermission()
                 CalendarCatalogState(
                     hasAccess = hasAccess,
                     calendars = if (hasAccess) readCalendars() else emptyList(),
                 )
             }.distinctUntilChanged()
-            .flowOn(Dispatchers.IO)
-
-    private fun hasPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
-            PackageManager.PERMISSION_GRANTED
+            .flowOn(ioDispatcher)
 
     private fun readCalendars(): List<CalendarInfo> {
         val projection =

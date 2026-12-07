@@ -1,28 +1,19 @@
 package io.github.seijikohara.femto.ui.home
 
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.text.TextLayoutResult
 import io.github.seijikohara.femto.data.routing.RerouteStatus
 import io.github.seijikohara.femto.data.routing.RouteProgress
 import io.github.seijikohara.femto.data.routing.RouteRowTime
 import io.github.seijikohara.femto.testfixtures.DashboardFixtures
 import io.github.seijikohara.femto.testfixtures.DashboardGeometries
-import io.github.seijikohara.femto.ui.home.components.DashboardScaffold
+import io.github.seijikohara.femto.testfixtures.TestDashboard
+import io.github.seijikohara.femto.testfixtures.textLayout
 import io.github.seijikohara.femto.ui.home.components.DashboardTags
-import io.github.seijikohara.femto.ui.home.components.GlassConfig
-import io.github.seijikohara.femto.ui.home.components.MapConfig
-import io.github.seijikohara.femto.ui.home.components.PanelVisibility
 import io.github.seijikohara.femto.ui.home.components.travelTimeText
-import io.github.seijikohara.femto.ui.locale.SpeedUnit
-import io.github.seijikohara.femto.ui.locale.TemperatureUnit
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import org.junit.Rule
 import org.junit.Test
@@ -32,7 +23,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.roundToInt
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -42,7 +32,7 @@ import kotlin.test.assertTrue
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [33], qualifiers = DashboardGeometries.HEAD_UNIT_853X512)
+@Config(qualifiers = DashboardGeometries.HEAD_UNIT_853X512)
 class RouteRowTimeTest {
     @get:Rule
     val rule = createComposeRule()
@@ -107,18 +97,7 @@ class RouteRowTimeTest {
         )
 
         val text = rule.onNodeWithText(LONGEST_TEXT, useUnmergedTree = true)
-        val layout =
-            assertNotNull(
-                mutableListOf<TextLayoutResult>()
-                    .also {
-                        text
-                            .fetchSemanticsNode()
-                            .config
-                            .getOrNull(SemanticsActions.GetTextLayoutResult)
-                            ?.action
-                            ?.invoke(it)
-                    }.firstOrNull(),
-            )
+        val layout = text.textLayout()
         assertFalse(layout.isLineEllipsized(0), "\"$LONGEST_TEXT\" is cut short")
         val overlay = rule.onNodeWithTag(DashboardTags.SPEED).getUnclippedBoundsInRoot()
         val row = text.getUnclippedBoundsInRoot()
@@ -128,17 +107,8 @@ class RouteRowTimeTest {
     private fun show(uiState: HomeUiState) {
         rule.setContent {
             FemtoTheme {
-                DashboardScaffold(
+                TestDashboard(
                     uiState = uiState,
-                    is24Hour = true,
-                    showClockSeconds = true,
-                    speedUnit = SpeedUnit.KILOMETERS_PER_HOUR,
-                    temperatureUnit = TemperatureUnit.CELSIUS,
-                    mapConfig = MapConfig(),
-                    panels = PanelVisibility(),
-                    glassConfig = GlassConfig(),
-                    onAction = {},
-                    modifier = Modifier.fillMaxSize(),
                     clock = DashboardFixtures.fixedClock,
                     mapSurface = { _, _ -> },
                 )

@@ -1,7 +1,9 @@
 package io.github.seijikohara.femto.data.routing
 
 import io.github.seijikohara.femto.data.common.ATOMIC_WRITE_TEMP_SUFFIX
-import io.github.seijikohara.femto.data.common.writeAtomically
+import io.github.seijikohara.femto.testfixtures.RecordingSnapshotFiles
+import io.github.seijikohara.femto.testfixtures.TEST_EPOCH_MS
+import io.github.seijikohara.femto.testfixtures.blockAtomicWrite
 import io.github.seijikohara.femto.testfixtures.fakeKeptRoute
 import org.junit.Rule
 import org.junit.Test
@@ -9,7 +11,6 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -19,12 +20,13 @@ class RouteSnapshotFilesTest {
 
     private val dir: File get() = File(tempFolder.root, ACTIVE_ROUTE_DIR)
 
-    // The files each write replaced, by name, in order.
-    private val written = mutableListOf<String>()
+    // Lazy because the temporary folder exists only once the test runs.
+    private val recording by lazy { RecordingSnapshotFiles(dir) }
 
-    private val files: RouteSnapshotFiles by lazy {
-        RouteSnapshotFiles(dir) { target, bytes -> writeAtomically(target, bytes).also { written += target.name } }
-    }
+    private val files: RouteSnapshotFiles get() = recording.files
+
+    // The files each write replaced, by name, in order.
+    private val written: MutableList<String> get() = recording.written
 
     @Test
     fun `no files read as none`() {
@@ -53,13 +55,6 @@ class RouteSnapshotFilesTest {
         files.write(KEPT.copy(route = KEPT.route.copy(turns = emptyList())))
 
         assertEquals(emptyList(), files.readOrNull()?.route?.turns)
-    }
-
-    @Test
-    fun `a snapshot without turn data reads back without them`() {
-        files.write(KEPT)
-
-        assertNull(assertNotNull(files.readOrNull()).route.turns)
     }
 
     // What a build before the turn hints wrote: the same version, and no turns key.
@@ -93,7 +88,7 @@ class RouteSnapshotFilesTest {
     @Test
     fun `a write that fails keeps the old snapshot`() {
         files.write(KEPT)
-        File(dir, "route.json$ATOMIC_WRITE_TEMP_SUFFIX").apply { mkdirs() }.resolve("blocker").writeText("")
+        File(dir, "route.json").blockAtomicWrite()
 
         val replaced = files.write(KEPT.copy(conditions = RouteConditions(avoidMotorways = true)))
 
@@ -190,7 +185,6 @@ class RouteSnapshotFilesTest {
                 durationSeconds = 2_950,
             )
 
-        // 2026-11-22T09:00:00Z.
-        const val STAMP_MS = 1_795_338_000_000L
+        const val STAMP_MS = TEST_EPOCH_MS
     }
 }

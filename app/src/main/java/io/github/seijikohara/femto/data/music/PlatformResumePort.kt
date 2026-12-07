@@ -4,7 +4,6 @@ import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.database.ContentObserver
 import android.media.AudioManager
 import android.media.browse.MediaBrowser
 import android.media.session.MediaController
@@ -12,9 +11,6 @@ import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
 import android.service.media.MediaBrowserService
 import android.util.Log
 import androidx.core.content.getSystemService
@@ -38,7 +34,7 @@ internal class PlatformResumePort(
 ) : ResumePort {
     private val sessionManager: MediaSessionManager = checkNotNull(context.getSystemService())
     private val audioManager: AudioManager = checkNotNull(context.getSystemService())
-    private val listenerComponent = ComponentName(context, MusicSessionListenerService::class.java)
+    private val listenerComponent = musicListenerComponent(context)
 
     override fun isLaunchable(packageName: String): Boolean = apps.isLaunchable(packageName)
 
@@ -57,7 +53,16 @@ internal class PlatformResumePort(
                 trySend(
                     resumeWatchOf(
                         packageName,
-                        watched.values.map { it.packageName to runCatching { it.playbackState?.state }.getOrNull() },
+                        watched.values.map {
+                            it.packageName to
+                                runCatching { it.playbackState?.state }
+                                    .onFailure { e ->
+                                        Log.w(
+                                            TAG,
+                                            "playback state not read for ${it.packageName}: ${e.javaClass.simpleName}",
+                                        )
+                                    }.getOrNull()
+                        },
                     ),
                 )
             }
@@ -69,34 +74,40 @@ internal class PlatformResumePort(
 
             fun rewatch(sessions: List<MediaController>) {
                 val update = reconcileWatchSet(watched, sessions) { it.sessionToken }
-                update.removed.forEach { runCatching { it.unregisterCallback(callback) } }
-                update.added.forEach { runCatching { it.registerCallback(callback) } }
+                update.removed.forEach { controller ->
+                    runCatching { controller.unregisterCallback(callback) }.onFailure {
+                        Log.w(TAG, "callback not removed for ${controller.packageName}: ${it.javaClass.simpleName}")
+                    }
+                }
+                update.added.forEach { controller ->
+                    runCatching { controller.registerCallback(callback) }.onFailure {
+                        Log.w(TAG, "callback not registered for ${controller.packageName}: ${it.javaClass.simpleName}")
+                    }
+                }
                 watched = update.watched
                 publish()
             }
 
             val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { rewatch(it.orEmpty()) }
             val accessObserver =
-                object : ContentObserver(Handler(Looper.getMainLooper())) {
-                    override fun onChange(selfChange: Boolean) {
-                        context
-                            .takeUnless(::hasNotificationListenerAccess)
-                            ?.let { close(SecurityException("notification access revoked")) }
-                    }
+                context.registerListenerAccessObserver {
+                    context
+                        .takeUnless(::hasNotificationListenerAccess)
+                        ?.let { close(SecurityException("notification access revoked")) }
                 }
 
             fun release() {
                 context.contentResolver.unregisterContentObserver(accessObserver)
                 runCatching { sessionManager.removeOnActiveSessionsChangedListener(sessionsListener) }
-                watched.values.forEach { runCatching { it.unregisterCallback(callback) } }
+                    .onFailure { Log.w(TAG, "session listener not removed: ${it.javaClass.simpleName}") }
+                watched.values.forEach { controller ->
+                    runCatching { controller.unregisterCallback(callback) }.onFailure {
+                        Log.w(TAG, "callback not removed for ${controller.packageName}: ${it.javaClass.simpleName}")
+                    }
+                }
                 watched = emptyMap()
             }
 
-            context.contentResolver.registerContentObserver(
-                Settings.Secure.getUriFor(ENABLED_NOTIFICATION_LISTENERS),
-                false,
-                accessObserver,
-            )
             // Both calls throw without the grant; the flow then fails, and the attempt ends.
             runCatching {
                 rewatch(sessionManager.getActiveSessions(listenerComponent))
@@ -124,7 +135,13 @@ internal class PlatformResumePort(
                 }
             }.onFailure { Log.w(TAG, "media browser connect failed for $packageName", it) }
                 .getOrNull()
-                ?.let { browser -> BrowserConnection { runCatching { browser.disconnect() } } }
+                ?.let { browser ->
+                    BrowserConnection {
+                        runCatching { browser.disconnect() }.onFailure {
+                            Log.w(TAG, "browser not disconnected for $packageName: ${it.javaClass.simpleName}")
+                        }
+                    }
+                }
         }
 
     override fun dispatchPlayMediaKey() {
@@ -148,6 +165,7 @@ internal class PlatformResumePort(
     // launcher, as the home app, may start activities from the background.
     override fun openApp(packageName: String): Boolean =
         runCatching { context.packageManager.getLaunchIntentForPackage(packageName) }
+            .onFailure { Log.w(TAG, "launch intent lookup failed for $packageName: ${it.javaClass.simpleName}") }
             .getOrNull()
             ?.let { launch ->
                 runCatching { context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -160,12 +178,12 @@ internal class PlatformResumePort(
     private fun browserServiceOrNull(packageName: String): ComponentName? =
         runCatching {
             context.packageManager
-                .queryIntentServicesCompat(
-                    Intent(MediaBrowserService.SERVICE_INTERFACE).setPackage(packageName),
-                ).firstOrNull()
+                .queryIntentServicesCompat(Intent(MediaBrowserService.SERVICE_INTERFACE).setPackage(packageName))
+                .firstOrNull()
                 ?.serviceInfo
                 ?.let { ComponentName(it.packageName, it.name) }
-        }.getOrNull()
+        }.onFailure { Log.w(TAG, "browser service query failed for $packageName: ${it.javaClass.simpleName}") }
+            .getOrNull()
 
     /**
      * Once connected, ask the session to prepare its recent item and play it, in that order, as Android's own

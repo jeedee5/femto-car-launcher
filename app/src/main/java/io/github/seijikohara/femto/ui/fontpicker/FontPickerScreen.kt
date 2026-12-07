@@ -1,6 +1,5 @@
 package io.github.seijikohara.femto.ui.fontpicker
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,10 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Lucide
 import io.github.seijikohara.femto.R
@@ -37,7 +37,7 @@ import io.github.seijikohara.femto.data.fonts.FontSource
 import io.github.seijikohara.femto.data.fonts.GoogleFontFamily
 import io.github.seijikohara.femto.data.fonts.SystemFontFamily
 import io.github.seijikohara.femto.ui.common.ExpandedSearch
-import io.github.seijikohara.femto.ui.settings.components.BackButton
+import io.github.seijikohara.femto.ui.common.ScreenHeader
 import io.github.seijikohara.femto.ui.theme.FemtoCircularProgressIndicator
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoIcon
@@ -91,7 +91,7 @@ internal fun FontPickerScreen(
                 .padding(FemtoDimens.ScreenPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Header(slot = uiState.slot, onBack = onBack)
+        ScreenHeader(title = titleFor(uiState.slot), onBack = onBack, titleGap = 12.dp)
         ExpandedSearch(
             searchBarState = searchBarState,
             textFieldState = query,
@@ -177,24 +177,6 @@ private fun SectionLabel(
 )
 
 @Composable
-private fun Header(
-    slot: FontSlot,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) = Row(
-    modifier = modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-) {
-    BackButton(onClick = onBack)
-    Text(
-        text = titleFor(slot),
-        style = MaterialTheme.typography.headlineMedium,
-        color = MaterialTheme.colorScheme.onBackground,
-    )
-}
-
-@Composable
 private fun SystemRow(
     selected: Boolean,
     onClick: () -> Unit,
@@ -274,7 +256,7 @@ private fun PickerRow(
             .fillMaxWidth()
             .heightIn(min = FemtoDimens.MinTouchTarget)
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick)
+            .selectable(selected = selected && !failed, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(16.dp),

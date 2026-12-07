@@ -1,15 +1,17 @@
+@file:OptIn(ExperimentalCoroutinesApi::class) // runCurrent and advanceUntilIdle below.
+
 package io.github.seijikohara.femto.data.video
 
 import io.github.seijikohara.femto.testfixtures.FakeVideoSettingsStore
 import io.github.seijikohara.femto.testfixtures.FakeVideoSourceGrants
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertNull
 
 class VideoSourceTest {
     @Test
@@ -18,7 +20,7 @@ class VideoSourceTest {
             val store = FakeVideoSettingsStore()
             val grants = FakeVideoSourceGrants()
 
-            assertTrue(store.adoptSource(FIRST, grants))
+            assertNull(store.adoptSourceOrRefusal(FIRST, grants))
 
             assertEquals(FIRST, store.current.sourceUri)
             assertEquals(setOf(FIRST), grants.held)
@@ -30,7 +32,7 @@ class VideoSourceTest {
             val store = FakeVideoSettingsStore(VideoSettings.Default.copy(sourceUri = FIRST))
             val grants = FakeVideoSourceGrants(held = setOf(FIRST))
 
-            store.adoptSource(SECOND, grants)
+            store.adoptSourceOrRefusal(SECOND, grants)
 
             assertEquals(SECOND, store.current.sourceUri)
             assertEquals(setOf(SECOND), grants.held)
@@ -42,7 +44,7 @@ class VideoSourceTest {
             val store = FakeVideoSettingsStore(VideoSettings.Default.copy(sourceUri = FIRST))
             val grants = FakeVideoSourceGrants(held = setOf(FIRST))
 
-            store.adoptSource(FIRST, grants)
+            store.adoptSourceOrRefusal(FIRST, grants)
 
             assertEquals(setOf(FIRST), grants.held)
         }
@@ -53,7 +55,7 @@ class VideoSourceTest {
             val store = FakeVideoSettingsStore(VideoSettings.Default.copy(sourceUri = FIRST))
             val grants = FakeVideoSourceGrants(held = setOf(FIRST), grantable = setOf(FIRST))
 
-            assertFalse(store.adoptSource(SECOND, grants))
+            assertEquals(VideoPickRefusal(FIRST), store.adoptSourceOrRefusal(SECOND, grants))
 
             assertEquals(FIRST, store.current.sourceUri)
             assertEquals(setOf(FIRST), grants.held)
@@ -65,7 +67,7 @@ class VideoSourceTest {
             val store = FakeVideoSettingsStore(VideoSettings.Default.copy(sourceUri = FIRST), dropsSourceWrites = true)
             val grants = FakeVideoSourceGrants(held = setOf(FIRST))
 
-            assertFalse(store.adoptSource(SECOND, grants))
+            assertEquals(VideoPickRefusal(FIRST), store.adoptSourceOrRefusal(SECOND, grants))
 
             assertEquals(FIRST, store.current.sourceUri)
             // The record still names the first file, so its grant stays, and
@@ -80,9 +82,9 @@ class VideoSourceTest {
             val grants = FakeVideoSourceGrants(held = setOf(FIRST))
             // The dashboard's pick is still writing when Settings' pick starts.
             val slowWrite = store.gateNextSourceWrite()
-            val dashboardPick = async { store.adoptSource(SECOND, grants) }
+            val dashboardPick = async { store.adoptSourceOrRefusal(SECOND, grants) }
             runCurrent()
-            val settingsPick = async { store.adoptSource(THIRD, grants) }
+            val settingsPick = async { store.adoptSourceOrRefusal(THIRD, grants) }
             runCurrent()
 
             slowWrite.complete(Unit)

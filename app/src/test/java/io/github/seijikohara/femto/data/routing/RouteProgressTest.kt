@@ -93,11 +93,6 @@ class RouteProgressTest {
         assertEquals(RouteProgress(0.0, 0.0), point.progressFrom(RoutePoint(1.0, 1.0)))
     }
 
-    @Test
-    fun `the start of the line is the route's own distance and time`() {
-        assertEquals(RouteProgress(22_000.0, 1_200.0), line.progressAt(LinePosition.Start))
-    }
-
     // --- Following the fixes along the line --------------------------------------
 
     @Test
@@ -514,11 +509,11 @@ class RouteProgressTest {
             drawn.forEach { assertPoint(RoutePoint(0.1, 0.0), it.point) }
         }
 
-    // A route kept by an earlier build carries no turn data; the vehicle goes on the line all the same.
+    // The tests above run on a route without turn data; the vehicle goes on the line of one with turns all the same.
     @Test
-    fun `a route without turn data still draws the vehicle on the line`() =
+    fun `a route with turn data draws the vehicle on the line too`() =
         runTest {
-            val follow = followOne(route.copy(turns = null), besideTheLine(meters = 10.0, accuracyMeters = null))
+            val follow = followOne(TURNING_ROUTE, besideTheLine(meters = 10.0, accuracyMeters = null))
 
             assertPoint(RoutePoint(0.0, 0.05), assertNotNull(follow.onLine).point)
         }

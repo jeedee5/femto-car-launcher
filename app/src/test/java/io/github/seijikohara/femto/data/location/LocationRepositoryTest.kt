@@ -2,16 +2,19 @@
 
 package io.github.seijikohara.femto.data.location
 
+import android.Manifest
 import android.app.Application
 import android.location.LocationManager
+import android.util.Log
 import androidx.core.content.getSystemService
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import io.github.seijikohara.femto.data.system.SystemPermissionSignals
+import io.github.seijikohara.femto.testfixtures.MainDispatcherRule
 import io.github.seijikohara.femto.testfixtures.fakeLocation
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -20,53 +23,87 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 // rawLocationFlow registers its listener on getMainLooper, so it runs on
-// Dispatchers.Main.immediate. setUp redirects Main to an UnconfinedTestDispatcher;
+// Dispatchers.Main.immediate. mainRule redirects Main to an UnconfinedTestDispatcher;
 // its eager execution runs the shareIn fan-out and the on-subscribe
 // getLastKnownLocation seed synchronously, so the seeded fix is observable without
 // advancing a clock and no explicit scheduler linkage is required.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class LocationRepositoryTest {
     private val application: Application = ApplicationProvider.getApplicationContext()
 
+    @get:Rule
+    val mainRule = MainDispatcherRule(UnconfinedTestDispatcher())
+
+    // Robolectric denies every permission a test does not grant, and rawLocationFlow
+    // checks the location grant itself; the shadow LocationManager enforces none.
     @Before
-    fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+    fun grantLocation() {
+        shadowOf(application).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
     }
 
-    @After
-    fun tearDown() {
-        Dispatchers.resetMain()
-    }
+    @Test
+    fun `emits one null and registers nothing when no location permission is granted`() =
+        runTest {
+            // A cached fix the flow would forward if it reached the provider calls,
+            // so a missing grant check shows up as a fix instead of the null.
+            seedLastKnown(LocationManager.GPS_PROVIDER, fakeLocation(latitude = 10.0))
+            shadowOf(application).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+            ShadowLog.clear()
+
+            val repository = repositoryFor()
+
+            val emissions = collectAll(repository.locationFlow())
+            advanceUntilIdle()
+            simulateFix(fakeLocation(latitude = 20.0))
+            advanceUntilIdle()
+
+            assertEquals(listOf<android.location.Location?>(null), emissions)
+            assertEquals(
+                listOf(Log.WARN),
+                ShadowLog.getLogsForTag("LocationRepository").map { it.type },
+            )
+        }
+
+    @Test
+    fun `a coarse-only grant still seeds and registers for live fixes`() =
+        runTest {
+            // The grant check must admit an "Approximate" grant: the per-provider
+            // runCatching blocks, not the check, deal with what coarse cannot reach.
+            seedLastKnown(LocationManager.NETWORK_PROVIDER, fakeLocation(latitude = 10.0))
+            shadowOf(application).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+            shadowOf(application).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+
+            val repository = repositoryFor()
+
+            val emissions = collectAll(repository.locationFlow())
+            advanceUntilIdle()
+            simulateFix(fakeLocation(latitude = 20.0))
+            advanceUntilIdle()
+
+            assertEquals(listOf(10.0, 20.0), emissions.map { it?.latitude })
+        }
 
     @Test
     fun `emits the seeded last-known fix before any live update`() =
         runTest {
-            // Seed only the cached fix; no simulateLocation call, so the only fix the
-            // flow can ever surface is the on-subscribe getLastKnownLocation seed.
+            // Seed only the cached fix, seeded before any listener registers, so the only
+            // fix the flow can ever surface is the on-subscribe getLastKnownLocation seed.
             val seedFix = fakeLocation()
             seedLastKnown(LocationManager.GPS_PROVIDER, seedFix)
 
-            val repository =
-                LocationRepository(
-                    application,
-                    flowOf(LocationSettings.Default),
-                    CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-                )
+            val repository = repositoryFor()
 
             // The first fix arrives before any live update exists, proving the stale
             // cache is forwarded on subscribe rather than the flow blocking until a
@@ -87,12 +124,7 @@ class LocationRepositoryTest {
             val seedFix = fakeLocation()
             seedLastKnown(LocationManager.NETWORK_PROVIDER, seedFix)
 
-            val repository =
-                LocationRepository(
-                    application,
-                    flowOf(LocationSettings.Default),
-                    CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-                )
+            val repository = repositoryFor()
 
             val emitted = repository.locationFlow().filterNotNull().first()
 
@@ -103,33 +135,27 @@ class LocationRepositoryTest {
     fun `replays the seeded fix to a late subscriber`() =
         runTest {
             // replay = 1 on the shared flow must hand the most recent (here, the
-            // seeded) fix to a subscriber that arrives after the first one.
+            // seeded) fix to a subscriber that arrives after the first one. The
+            // grant is withdrawn before the late subscriber arrives, which reaches
+            // no listener: a fresh registration would answer it with the no-fix
+            // null, so only the replay can hand it the seed.
             val seedFix = fakeLocation()
             seedLastKnown(LocationManager.GPS_PROVIDER, seedFix)
+            val repository = repositoryFor()
+            val first = collectAll(repository.locationFlow())
+            assertEquals(listOf(seedFix.latitude), first.map { it?.latitude })
+            shadowOf(application).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
 
-            val repository =
-                LocationRepository(
-                    application,
-                    flowOf(LocationSettings.Default),
-                    CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-                )
+            val late = collectAll(repository.locationFlow())
 
-            repository.locationFlow().filterNotNull().test {
-                assertEquals(seedFix.latitude, awaitItem().latitude, 0.0)
-                cancelAndIgnoreRemainingEvents()
-            }
+            assertEquals(listOf(seedFix.latitude), late.map { it?.latitude })
         }
 
     @Test
     fun `keeps delivering live fixes after a settings change re-registers the listener`() =
         runTest {
             val settings = MutableStateFlow(LocationSettings.Default)
-            val repository =
-                LocationRepository(
-                    application,
-                    settings,
-                    CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-                )
+            val repository = repositoryFor(settings)
 
             repository.locationFlow().filterNotNull().test {
                 simulateFix(fakeLocation(latitude = 10.0))
@@ -160,18 +186,9 @@ class LocationRepositoryTest {
             val seedFix = fakeLocation()
             seedLastKnown(LocationManager.GPS_PROVIDER, seedFix)
 
-            val repository =
-                LocationRepository(
-                    application,
-                    flowOf(LocationSettings.Default),
-                    CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-                )
+            val repository = repositoryFor()
 
-            val fixes = mutableListOf<android.location.Location>()
-            val collectJob =
-                launch(UnconfinedTestDispatcher(testScheduler)) {
-                    repository.locationFlow().filterNotNull().collect { fixes.add(it) }
-                }
+            val fixes = collectAll(repository.locationFlow().filterNotNull())
             advanceUntilIdle()
 
             // The initial registration forwarded the cached fix once.
@@ -185,8 +202,6 @@ class LocationRepositoryTest {
             // The re-registration forwards the cached fix a second time. Without the
             // refresh trigger the raw flow never re-runs, so the count stays at 1.
             assertEquals(2, fixes.size)
-
-            collectJob.cancel()
         }
 
     @Test
@@ -199,23 +214,12 @@ class LocationRepositoryTest {
             // Initial state (no cards, music stuck on the connect CTA, map
             // unavailable) until the first live fix arrives. Reproduced on the
             // TBox-Mock-Play AVD against 6cc0bf71.
-            val repository =
-                LocationRepository(
-                    application,
-                    flowOf(LocationSettings.Default),
-                    CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-                )
+            val repository = repositoryFor()
 
-            val emissions = mutableListOf<android.location.Location?>()
-            val collectJob =
-                launch(UnconfinedTestDispatcher(testScheduler)) {
-                    repository.locationFlow().collect { emissions.add(it) }
-                }
+            val emissions = collectAll(repository.locationFlow())
             advanceUntilIdle()
 
             assertEquals(listOf<android.location.Location?>(null), emissions)
-
-            collectJob.cancel()
         }
 
     @Test
@@ -226,24 +230,13 @@ class LocationRepositoryTest {
             // "never emits null once seeded" contract LocationFreshness states.
             seedLastKnown(LocationManager.GPS_PROVIDER, fakeLocation(latitude = 10.0))
 
-            val repository =
-                LocationRepository(
-                    application,
-                    flowOf(LocationSettings.Default),
-                    CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-                )
+            val repository = repositoryFor()
 
-            val emissions = mutableListOf<android.location.Location?>()
-            val collectJob =
-                launch(UnconfinedTestDispatcher(testScheduler)) {
-                    repository.locationFlow().collect { emissions.add(it) }
-                }
+            val emissions = collectAll(repository.locationFlow())
             advanceUntilIdle()
 
             assertEquals(1, emissions.size)
             assertEquals(10.0, emissions.single()?.latitude)
-
-            collectJob.cancel()
         }
 
     @Test
@@ -252,11 +245,7 @@ class LocationRepositoryTest {
             val settings = MutableStateFlow(LocationSettings.Default)
             val repository = repositoryFor(settings)
 
-            val fixes = mutableListOf<android.location.Location>()
-            val collectJob =
-                launch(UnconfinedTestDispatcher(testScheduler)) {
-                    repository.locationFlow().filterNotNull().collect { fixes.add(it) }
-                }
+            val fixes = collectAll(repository.locationFlow().filterNotNull())
 
             simulateFix(fakeLocation(latitude = 20.0, elapsedRealtimeNanos = 10_000_000_000L))
             advanceUntilIdle()
@@ -272,8 +261,6 @@ class LocationRepositoryTest {
 
             assertTrue(fixes.none { it.latitude == 10.0 }, "the replayed older fix reached consumers")
             assertEquals(20.0, fixes.last().latitude, 0.0)
-
-            collectJob.cancel()
         }
 
     @Test
@@ -286,11 +273,7 @@ class LocationRepositoryTest {
             val settings = MutableStateFlow(LocationSettings.Default)
             val repository = repositoryFor(settings)
 
-            val fixes = mutableListOf<android.location.Location>()
-            val collectJob =
-                launch(UnconfinedTestDispatcher(testScheduler)) {
-                    repository.locationFlow().filterNotNull().collect { fixes.add(it) }
-                }
+            val fixes = collectAll(repository.locationFlow().filterNotNull())
 
             simulateFix(fakeLocation(latitude = 30.0, elapsedRealtimeNanos = EPOCH_STAMP_NANOS))
             advanceUntilIdle()
@@ -302,17 +285,23 @@ class LocationRepositoryTest {
             advanceUntilIdle()
 
             assertEquals(40.0, fixes.last().latitude, 0.0, "a genuine fix was starved by the bogus stamp")
-
-            collectJob.cancel()
         }
 
-    private fun TestScope.repositoryFor(settings: MutableStateFlow<LocationSettings>): LocationRepository =
+    private fun TestScope.repositoryFor(
+        settings: Flow<LocationSettings> = flowOf(LocationSettings.Default),
+    ): LocationRepository =
         LocationRepository(
             application,
             settings,
             CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
             nowElapsedRealtimeNanos = { UPTIME_NANOS },
         )
+
+    // Every item [flow] emits, collected eagerly for the rest of the test.
+    private fun <T> TestScope.collectAll(flow: Flow<T>): List<T> =
+        mutableListOf<T>().also { items ->
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { flow.collect { items.add(it) } }
+        }
 
     // ShadowLocationManager drops a fix whose elapsedRealtimeNanos regresses below the
     // last one IT delivered, so an out-of-order fix cannot reach the repository through
@@ -335,16 +324,15 @@ class LocationRepositoryTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
     }
 
-    // ShadowLocationManager.setLastKnownLocation is the only seeding hook the shadow
-    // exposes; its @Deprecated marker mirrors the platform setter and has no
-    // non-deprecated replacement under Robolectric, so the suppression is local.
-    @Suppress("DEPRECATION")
+    // simulateLocation also stores the provider's last-known fix, which is what
+    // getLastKnownLocation returns. It delivers to registered listeners too, so every
+    // caller seeds before LocationRepository exists and nothing arrives live.
     private fun seedLastKnown(
         provider: String,
         location: android.location.Location,
     ) {
         val locationManager = checkNotNull(application.getSystemService<LocationManager>())
-        shadowOf(locationManager).setLastKnownLocation(provider, location)
+        shadowOf(locationManager).simulateLocation(provider, location)
     }
 
     private companion object {

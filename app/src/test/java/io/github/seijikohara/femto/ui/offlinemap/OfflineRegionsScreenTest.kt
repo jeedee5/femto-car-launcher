@@ -20,11 +20,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.seijikohara.femto.R
+import io.github.seijikohara.femto.data.display.DisplaySettings
 import io.github.seijikohara.femto.data.display.MapBackend
 import io.github.seijikohara.femto.data.map.offline.OfflineStorageLimit
 import io.github.seijikohara.femto.data.map.offline.RegionDownloadFailure
 import io.github.seijikohara.femto.data.map.offline.RegionDownloadPhase
+import io.github.seijikohara.femto.testfixtures.pickerLevel
 import io.github.seijikohara.femto.testfixtures.regionDownload
+import io.github.seijikohara.femto.testfixtures.regionRow
 import io.github.seijikohara.femto.testfixtures.savedRegion
 import io.github.seijikohara.femto.ui.offlinemap.components.REGION_PICKER_CHEVRON_TAG
 import io.github.seijikohara.femto.ui.settings.SettingsUiState
@@ -47,7 +50,7 @@ import kotlin.test.assertFalse
  * pins these.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], qualifiers = "w853dp-h1600dp")
+@Config(qualifiers = "w853dp-h1600dp")
 class OfflineRegionsScreenTest {
     @get:Rule
     val rule = createComposeRule()
@@ -84,6 +87,7 @@ class OfflineRegionsScreenTest {
         rule.onNodeWithText(context.getString(R.string.offline_regions_limit)).performClick()
 
         assertEquals(listOf<OfflineRegionsAction>(OfflineRegionsAction.OpenStorageLimit), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -103,6 +107,7 @@ class OfflineRegionsScreenTest {
         rule.onNodeWithText(context.getString(R.string.offline_regions_download_cancel)).performClick()
 
         assertEquals(listOf<OfflineRegionsAction>(OfflineRegionsAction.CancelDownload), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -133,6 +138,7 @@ class OfflineRegionsScreenTest {
             listOf(OfflineRegionsAction.ResumeDownload, OfflineRegionsAction.CancelDownload),
             actions,
         )
+        rule.waitForIdle()
     }
 
     @Test
@@ -197,6 +203,7 @@ class OfflineRegionsScreenTest {
         rule.onNodeWithText(context.getString(R.string.offline_regions_download_dismiss)).performClick()
 
         assertEquals(listOf<OfflineRegionsAction>(OfflineRegionsAction.DismissDownload), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -225,6 +232,7 @@ class OfflineRegionsScreenTest {
         rule.onNodeWithText(context.getString(R.string.offline_regions_add)).assertIsEnabled().performClick()
 
         assertEquals(listOf<OfflineRegionsAction>(OfflineRegionsAction.AddRegion), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -254,6 +262,7 @@ class OfflineRegionsScreenTest {
             .performClick()
 
         assertEquals(listOf<OfflineRegionsAction>(OfflineRegionsAction.DeleteRegion("berlin")), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -262,15 +271,13 @@ class OfflineRegionsScreenTest {
             OfflineRegionsUiState(
                 loaded = true,
                 picker =
-                    RegionPickerUiState.Level(
-                        parentName = null,
-                        suggestion = RegionRow("bayern", "Bayern", BAYERN_BYTES, hasChildren = false, saved = false),
+                    pickerLevel(
+                        suggestion = regionRow("bayern", "Bayern", BAYERN_BYTES),
                         rows =
                             listOf(
-                                RegionRow("asia", "Asia", null, hasChildren = true, saved = false),
-                                RegionRow("europe", "Europe", null, hasChildren = true, saved = false),
+                                regionRow("asia", "Asia", hasChildren = true),
+                                regionRow("europe", "Europe", hasChildren = true),
                             ),
-                        pendingId = null,
                     ),
             ),
         )
@@ -284,6 +291,7 @@ class OfflineRegionsScreenTest {
             listOf(OfflineRegionsAction.PickRegion("bayern"), OfflineRegionsAction.OpenRegion("europe")),
             actions,
         )
+        rule.waitForIdle()
     }
 
     @Test
@@ -292,22 +300,13 @@ class OfflineRegionsScreenTest {
             OfflineRegionsUiState(
                 loaded = true,
                 picker =
-                    RegionPickerUiState.Level(
+                    pickerLevel(
                         parentName = "Germany",
-                        suggestion = null,
                         rows =
                             listOf(
-                                RegionRow(
-                                    "germany",
-                                    "Germany",
-                                    GERMANY_BYTES,
-                                    hasChildren = false,
-                                    saved = false,
-                                    whole = true,
-                                ),
-                                RegionRow("berlin", "Berlin", BERLIN_BYTES, hasChildren = false, saved = true),
+                                regionRow("germany", "Germany", GERMANY_BYTES, whole = true),
+                                regionRow("berlin", "Berlin", BERLIN_BYTES, saved = true),
                             ),
-                        pendingId = null,
                     ),
             ),
         )
@@ -321,6 +320,7 @@ class OfflineRegionsScreenTest {
             listOf(OfflineRegionsAction.PickRegion("germany"), OfflineRegionsAction.Back),
             actions,
         )
+        rule.waitForIdle()
     }
 
     @Test
@@ -329,15 +329,13 @@ class OfflineRegionsScreenTest {
             OfflineRegionsUiState(
                 loaded = true,
                 picker =
-                    RegionPickerUiState.Level(
+                    pickerLevel(
                         parentName = "Europe",
-                        suggestion = null,
                         rows =
                             listOf(
-                                RegionRow("germany", "Germany", GERMANY_BYTES, hasChildren = true, saved = true),
-                                RegionRow("poland", "Poland", null, hasChildren = true, saved = false),
+                                regionRow("germany", "Germany", GERMANY_BYTES, hasChildren = true, saved = true),
+                                regionRow("poland", "Poland", hasChildren = true),
                             ),
-                        pendingId = null,
                     ),
             ),
         )
@@ -348,6 +346,7 @@ class OfflineRegionsScreenTest {
         rule.onNodeWithText("Germany").assertHasNoClickAction().performClick()
 
         assertEquals(emptyList(), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -356,13 +355,11 @@ class OfflineRegionsScreenTest {
             OfflineRegionsUiState(
                 loaded = true,
                 picker =
-                    RegionPickerUiState.Level(
-                        parentName = null,
-                        suggestion = null,
+                    pickerLevel(
                         rows =
                             listOf(
-                                RegionRow("cyprus", "Cyprus", CYPRUS_BYTES, hasChildren = false, saved = false),
-                                RegionRow("monaco", "Monaco", MONACO_BYTES, hasChildren = false, saved = false),
+                                regionRow("cyprus", "Cyprus", CYPRUS_BYTES),
+                                regionRow("monaco", "Monaco", MONACO_BYTES),
                             ),
                         pendingId = "cyprus",
                     ),
@@ -381,6 +378,7 @@ class OfflineRegionsScreenTest {
         rule.onNodeWithText(context.getString(R.string.offline_regions_picker_retry)).performClick()
 
         assertEquals(listOf<OfflineRegionsAction>(OfflineRegionsAction.RetryCatalog), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -424,6 +422,7 @@ class OfflineRegionsScreenTest {
         rule.onNodeWithText(context.getString(R.string.offline_regions_save)).performClick()
 
         assertEquals(listOf<OfflineRegionsAction>(OfflineRegionsAction.ConfirmSave), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -449,6 +448,7 @@ class OfflineRegionsScreenTest {
         rule.onNodeWithText(context.getString(R.string.offline_regions_change_limit)).performClick()
 
         assertEquals(listOf<OfflineRegionsAction>(OfflineRegionsAction.ChangeLimit), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -461,6 +461,7 @@ class OfflineRegionsScreenTest {
             listOf<OfflineRegionsAction>(OfflineRegionsAction.SetStorageLimit(OfflineStorageLimit.GB_10)),
             actions,
         )
+        rule.waitForIdle()
     }
 
     @Test
@@ -483,6 +484,7 @@ class OfflineRegionsScreenTest {
             .performClick()
 
         assertEquals(1, opened)
+        rule.waitForIdle()
     }
 
     @Test
@@ -511,7 +513,7 @@ class OfflineRegionsScreenTest {
                     MapSection(
                         uiState =
                             SettingsUiState.Initial.copy(
-                                mapBackend = MapBackend.OSM,
+                                display = DisplaySettings.Default.copy(mapBackend = MapBackend.OSM),
                                 offlineRegionsAvailable = offlineRegionsAvailable,
                             ),
                         onAction = {},

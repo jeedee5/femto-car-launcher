@@ -7,25 +7,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import io.github.seijikohara.femto.data.display.DockPosition
 import io.github.seijikohara.femto.data.display.DriverSide
-import io.github.seijikohara.femto.data.display.UiScale
 import io.github.seijikohara.femto.testfixtures.DashboardFixtures
 import io.github.seijikohara.femto.testfixtures.DashboardGeometries
 import io.github.seijikohara.femto.testfixtures.SelfMarkerAnchor
+import io.github.seijikohara.femto.testfixtures.TestDashboard
+import io.github.seijikohara.femto.testfixtures.eachDashboardArrangement
+import io.github.seijikohara.femto.testfixtures.overlaps
 import io.github.seijikohara.femto.testfixtures.selfMarkerChevronBounds
-import io.github.seijikohara.femto.ui.home.components.DashboardScaffold
+import io.github.seijikohara.femto.testfixtures.unmergedBoundsOf
 import io.github.seijikohara.femto.ui.home.components.DashboardTags
-import io.github.seijikohara.femto.ui.home.components.GlassConfig
 import io.github.seijikohara.femto.ui.home.components.MapConfig
-import io.github.seijikohara.femto.ui.home.components.PanelVisibility
-import io.github.seijikohara.femto.ui.locale.SpeedUnit
-import io.github.seijikohara.femto.ui.locale.TemperatureUnit
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import org.junit.Rule
 import org.junit.Test
@@ -33,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
 import kotlin.test.assertEquals
 
 /**
@@ -43,12 +41,15 @@ import kotlin.test.assertEquals
  * middle of the map and the map raises the marker to their top edge. The map raises it no higher than
  * [SelfMarkerAnchor.maxMarkerRise], so where the overlays reach past that the chevron stays under them; those
  * arrangements are pinned in [RISE_CAPPED]. The cap is there to keep it from the clock and the compass; where the
- * chevron still meets one of them, the arrangement is pinned in [UNDER_TOP_OVERLAY]. Laid out as in
- * [SpeedReadoutPlacementTest].
+ * chevron still meets one of them, the arrangement is pinned in [UNDER_TOP_OVERLAY]. Without a route, the same pass
+ * places the speed readout: its centre line is the vehicle marker's, and in portrait it ends where the card band
+ * begins, so the band's own padding is the one gap between it and the cards. A Display size multiplies the density,
+ * so a screen at a scale lays out like the same screen with its sides divided by the scale's factor; each case is
+ * laid out at that size inside one window larger than all of them.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [33], qualifiers = "w3000dp-h2880dp-mdpi")
+@Config(qualifiers = "w3000dp-h2880dp-mdpi")
 class MarkerPlacementTest {
     @get:Rule
     val rule = createComposeRule()
@@ -62,18 +63,28 @@ class MarkerPlacementTest {
     // The map placement the dashboard hands the map, which puts the chevron.
     private var mapConfig = MapConfig()
 
-    // One pass per state for both results: laying out the 480 arrangements is the cost, not the checks.
+    // One pass per state for every result, the speed readout's included: laying out the 480 arrangements is the
+    // cost, not the checks.
     @Test
-    fun `the chevron sits above the speed readout and clear of the cards, except where the rise is capped`() {
+    fun `the chevron sits above the speed readout and clear of the cards, and the readout is centred on it`() {
         setDashboard()
         val capped = mutableListOf<String>()
         val underTop = mutableListOf<String>()
+        val readoutOff = mutableListOf<String>()
         val failures =
             STATES.flatMap { (name, state) ->
                 uiState = state
                 eachArrangement { arrangement ->
                     val case = "$name $arrangement"
-                    underTop += topOverlays().filter { chevron().overlaps(bounds(it)) }.map { "$case $it" }
+                    if (state === DashboardFixtures.state) {
+                        readoutOff +=
+                            listOfNotNull(
+                                offCentre(arrangement),
+                                if (height > width) offTheBand(arrangement) else null,
+                            )
+                    }
+                    underTop +=
+                        topOverlays().filter { chevron().overlaps(rule.unmergedBoundsOf(it)) }.map { "$case $it" }
                     if (mapConfig.bottomSafeFraction > 0.5f + SelfMarkerAnchor.maxMarkerRise) {
                         capped += case
                         emptyList()
@@ -83,6 +94,7 @@ class MarkerPlacementTest {
                 }
             }
         assertEquals(emptyList(), failures)
+        assertEquals(emptyList(), readoutOff.toList())
         assertEquals(RISE_CAPPED, capped.toList())
         assertEquals(UNDER_TOP_OVERLAY, underTop.toList())
     }
@@ -94,17 +106,8 @@ class MarkerPlacementTest {
         rule.setContent {
             FemtoTheme {
                 Box(modifier = Modifier.size(width, height)) {
-                    DashboardScaffold(
+                    TestDashboard(
                         uiState = uiState,
-                        is24Hour = true,
-                        showClockSeconds = true,
-                        speedUnit = SpeedUnit.KILOMETERS_PER_HOUR,
-                        temperatureUnit = TemperatureUnit.CELSIUS,
-                        mapConfig = MapConfig(),
-                        panels = PanelVisibility(),
-                        glassConfig = GlassConfig(),
-                        onAction = {},
-                        modifier = Modifier.fillMaxSize(),
                         dockPosition = dockPosition,
                         driverSide = driverSide,
                         clock = DashboardFixtures.fixedClock,
@@ -118,41 +121,55 @@ class MarkerPlacementTest {
         }
 
     private fun eachArrangement(failures: (case: String) -> List<String>): List<String> =
-        DashboardGeometries.all.flatMap { geometry ->
-            UiScale.entries.flatMap { scale ->
-                DriverSide.entries.flatMap { side ->
-                    DockPosition.entries.flatMap { dock ->
-                        width = (geometry.widthDp / scale.factor).dp
-                        height = (geometry.heightDp / scale.factor).dp
-                        driverSide = side
-                        dockPosition = dock
-                        rule.waitForIdle()
-                        failures("${geometry.id} ${scale.name} ${side.name} ${dock.name}")
-                    }
-                }
-            }
-        }
-
-    private fun bounds(tag: String): DpRect = rule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        eachDashboardArrangement(
+            rule,
+            arrange = { newWidth, newHeight, side, dock ->
+                width = newWidth
+                height = newHeight
+                driverSide = side
+                dockPosition = dock
+            },
+            failures = failures,
+        )
 
     private fun chevron(): DpRect = selfMarkerChevronBounds(mapConfig, width, height)
 
     private fun coverFailures(case: String): List<String> {
         val chevron = chevron()
-        val speed = bounds(DashboardTags.SPEED)
+        val speed = rule.unmergedBoundsOf(DashboardTags.SPEED)
         return listOfNotNull(
             "$case: chevron $chevron reaches below the speed readout's top ${speed.top}".takeIf {
                 chevron.bottom > speed.top
             },
             "$case: chevron $chevron leaves the top of the screen".takeIf { chevron.top < 0.dp },
-            "$case: chevron $chevron is under the cards".takeIf { chevron.overlaps(bounds(DashboardTags.CARDS)) },
+            "$case: chevron $chevron is under the cards".takeIf {
+                chevron.overlaps(
+                    rule.unmergedBoundsOf(DashboardTags.CARDS),
+                )
+            },
         )
     }
 
-    private fun DpRect.overlaps(other: DpRect): Boolean =
-        left < other.right && other.left < right && top < other.bottom && other.top < bottom
+    private fun offCentre(case: String): String? {
+        val speed = rule.unmergedBoundsOf(DashboardTags.SPEED)
+        val chevron = chevron()
+        val off = (speed.left + speed.right) / 2 - (chevron.left + chevron.right) / 2
+        return "$case: the readout's centre is ${off.shown()} from the chevron's".takeIf { off.isOff() }
+    }
+
+    private fun offTheBand(case: String): String? {
+        val off = rule.unmergedBoundsOf(DashboardTags.CARDS).top - rule.unmergedBoundsOf(DashboardTags.SPEED).bottom
+        return "$case: the readout ends ${off.shown()} above the card band".takeIf { off.isOff() }
+    }
+
+    private fun Dp.isOff(): Boolean = abs(value) > TOLERANCE_DP
+
+    private fun Dp.shown(): String = "%.1f dp".format(value)
 
     private companion object {
+        // Rounding to whole pixels on each side, at the fractional sizes the Display sizes give.
+        const val TOLERANCE_DP = 1f
+
         val STATES =
             listOf(
                 "no route" to DashboardFixtures.state,

@@ -336,7 +336,7 @@ private fun ringShape(
             arcs.map { (from, to) ->
                 if (clockwise) ringHead(to, to + RING_HEAD_DEGREES) else ringHead(from, from - RING_HEAD_DEGREES)
             },
-        label = exitNumber.takeIf { it > 0 }?.let { cardNumber(it.toDouble(), decimals = 0) },
+        label = exitNumber.takeIf { it > 0 }?.let(::exitNumberText),
     ).translated(Offset(0.5f, 0.5f))
 }
 
@@ -553,7 +553,7 @@ private const val GRID_COLUMNS = 6
 private val GridGap = 12.dp
 private val GridCellWidth = 128.dp
 
-private val GridManeuvers: List<TurnManeuver> =
+internal val GridManeuvers: List<TurnManeuver> =
     listOf(
         TurnKind.SLIGHT_LEFT,
         TurnKind.LEFT,

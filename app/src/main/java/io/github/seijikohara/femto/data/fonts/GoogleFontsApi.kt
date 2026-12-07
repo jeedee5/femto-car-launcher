@@ -1,10 +1,17 @@
 package io.github.seijikohara.femto.data.fonts
 
 import android.util.Log
-import kotlinx.coroutines.Dispatchers
+import io.github.seijikohara.femto.data.common.DirectorySync
+import io.github.seijikohara.femto.data.common.LenientJson
+import io.github.seijikohara.femto.data.common.PlatformDirectorySync
+import io.github.seijikohara.femto.data.common.await
+import io.github.seijikohara.femto.data.common.awaitUse
+import io.github.seijikohara.femto.data.common.download.copyChunks
+import io.github.seijikohara.femto.data.common.renameDurablyTo
+import io.github.seijikohara.femto.data.common.syncToDiskCatching
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -32,23 +39,26 @@ internal class GoogleFontsApi(
     // `fonts.google.com` serves the catalog + per-family file manifest; the TTF
     // bytes live on `fonts.gstatic.com` (URLs come from the manifest itself).
     private val metadataBaseUrl: String,
+    private val ioDispatcher: CoroutineDispatcher,
+    // Flushes a downloaded part before its rename; a seam, so a JVM test can watch the call or make it fail.
+    private val syncFile: (File) -> Result<Unit> = File::syncToDiskCatching,
+    // Flushes the family directory after the rename; a seam, so a JVM test can watch the call.
+    private val directorySync: DirectorySync = PlatformDirectorySync,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     private fun apiUrl(path: String): String = metadataBaseUrl.trimEnd('/') + path
 
     /** Fetch the full catalog (~1.9k families), popularity-sorted. */
     suspend fun catalog(): List<GoogleFontFamily>? =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             runCatching {
                 val request = Request.Builder().url(apiUrl(METADATA_PATH)).build()
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).await().use { response ->
                     if (!response.isSuccessful) {
                         Log.w(TAG, "catalog HTTP ${response.code}")
                         return@use null
                     }
                     response.body.string().let { body ->
-                        json
+                        LenientJson
                             .decodeFromString<CatalogResponse>(stripXssiPrefix(body))
                             .familyMetadataList
                             .sortedBy { it.popularity }
@@ -69,18 +79,18 @@ internal class GoogleFontsApi(
      * the static weights. Returns null when the manifest cannot be read.
      */
     suspend fun plan(family: String): FontDownloadPlan? =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             runCatching {
                 val encoded = family.replace(" ", "%20")
                 val request =
                     Request.Builder().url(apiUrl(DOWNLOAD_LIST_PATH) + "?family=$encoded").build()
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).await().use { response ->
                     if (!response.isSuccessful) {
                         Log.w(TAG, "manifest HTTP ${response.code} for $family")
                         return@use null
                     }
                     response.body.string().let { body ->
-                        json
+                        LenientJson
                             .decodeFromString<DownloadListResponse>(stripXssiPrefix(body))
                             .manifest
                             .fileRefs
@@ -98,34 +108,49 @@ internal class GoogleFontsApi(
         url: String,
         target: File,
     ): Boolean =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
+            // Stream to a temp file then atomically rename so a crash mid-download
+            // never leaves a truncated TTF that Typeface loading would reject.
+            val tmp = File(target.parentFile, target.name + ".part")
             runCatching {
                 val request = Request.Builder().url(url).build()
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).awaitUse { response ->
                     if (!response.isSuccessful) {
                         Log.w(TAG, "download HTTP ${response.code} for $url")
-                        return@use false
+                        return@awaitUse false
                     }
                     val body = response.body
                     target.parentFile?.mkdirs()
-                    // Stream to a temp file then atomically rename so a crash mid-download
-                    // never leaves a truncated TTF that Typeface loading would reject.
-                    val tmp = File(target.parentFile, target.name + ".part")
-                    tmp.outputStream().use { out -> body.byteStream().use { it.copyTo(out) } }
+                    // In chunks, so a superseded download stops at a cancel instead of
+                    // streaming the whole family on.
+                    tmp.outputStream().use { out ->
+                        body.byteStream().use { it.copyChunks(out, limit = Long.MAX_VALUE) }
+                    }
+                    // Synced first: a head unit stops by losing power, and a rename can
+                    // reach the disk before the bytes it names, leaving an empty weight
+                    // file that the cache's completeness marker would vouch for.
+                    val synced =
+                        syncFile(tmp)
+                            .onFailure { Log.w(TAG, "${tmp.name} not synced: ${it.javaClass.simpleName}") }
+                            .isSuccess
                     // A silently ignored rename failure would report success while the
                     // target never appears, sending the caller into an endless
-                    // re-download loop with no log trail.
-                    tmp.renameTo(target).also { renamed ->
-                        if (!renamed) {
-                            Log.w(TAG, "rename to ${target.name} failed for $url")
-                            tmp.delete()
+                    // re-download loop with no log trail. The directory is flushed after
+                    // the rename: a variable font writes no completeness marker whose
+                    // own flush would carry it, so a power cut could otherwise undo it.
+                    synced &&
+                        tmp.renameDurablyTo(target, directorySync).also { renamed ->
+                            if (!renamed) Log.w(TAG, "rename to ${target.name} failed for $url")
                         }
-                    }
                 }
-            }.onFailure {
-                if (it is CancellationException) throw it
-                Log.w(TAG, "download failed for $url", it)
-            }.getOrDefault(false)
+            }
+                // The part never outlives the call: renamed into place on success,
+                // removed after a failed rename, a failure or a cancel.
+                .also { tmp.delete() }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    Log.w(TAG, "download failed for $url", it)
+                }.getOrDefault(false)
         }
 
     private fun planFrom(refs: List<FileRef>): FontDownloadPlan? {

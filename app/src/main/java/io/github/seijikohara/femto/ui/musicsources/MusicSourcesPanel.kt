@@ -45,9 +45,9 @@ import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Plus
 import dev.chrisbanes.haze.HazeState
 import io.github.seijikohara.femto.R
-import io.github.seijikohara.femto.ui.home.components.GlassConfig
-import io.github.seijikohara.femto.ui.home.components.PanelIconButton
-import io.github.seijikohara.femto.ui.home.components.glassChrome
+import io.github.seijikohara.femto.ui.common.GlassConfig
+import io.github.seijikohara.femto.ui.common.PanelIconButton
+import io.github.seijikohara.femto.ui.common.glassChrome
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.cardCtaHint
 

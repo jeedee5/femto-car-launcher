@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,7 +31,9 @@ import com.composables.icons.lucide.Plus
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
 import io.github.seijikohara.femto.R
-import io.github.seijikohara.femto.ui.theme.FemtoDimens
+import io.github.seijikohara.femto.ui.common.FemtoHorizontalDivider
+import io.github.seijikohara.femto.ui.common.GlassConfig
+import io.github.seijikohara.femto.ui.common.glassChrome
 import io.github.seijikohara.femto.ui.theme.FemtoIcon
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import io.github.seijikohara.femto.ui.theme.Motion
@@ -47,7 +48,8 @@ import io.github.seijikohara.femto.ui.theme.PreviewLightDark
  */
 @Composable
 internal fun MapCompass(
-    // Deferred read: the bearing updates at up to ~6.7 Hz while turning. Taking it
+    // Deferred read: the bearing updates as often as every
+    // BEARING_REPORT_INTERVAL_MS (webmap/src/bridge.ts) while turning. Taking it
     // as a lambda and reading it inside the graphicsLayer block below keeps those
     // updates in the layer phase, so only the layer re-records — the compass never
     // recomposes and the dashboard above it never re-lays-out per event.
@@ -141,7 +143,6 @@ internal fun MapControlColumn(
             // wandering); muted while already following. The two looks dissolve.
             Motion.ContentCrossfade(
                 targetState = following,
-                tier = Motion.tier(MaterialTheme.motionScheme),
                 label = "locateFollowing",
             ) { followingLook ->
                 ControlIcon(
@@ -198,10 +199,7 @@ private fun GroupSegment(
 // dashboard divider opacity with the speed overlay and dock.
 @Composable
 private fun GroupDivider(modifier: Modifier = Modifier) =
-    HorizontalDivider(
-        modifier = modifier.padding(horizontal = GROUP_DIVIDER_INSET),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = FemtoDimens.DividerAlpha),
-    )
+    FemtoHorizontalDivider(modifier = modifier.padding(horizontal = GROUP_DIVIDER_INSET))
 
 @Composable
 private fun ControlIcon(

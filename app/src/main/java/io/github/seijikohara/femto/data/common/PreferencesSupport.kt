@@ -2,6 +2,7 @@ package io.github.seijikohara.femto.data.common
 
 import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -15,13 +16,27 @@ import kotlin.enums.enumEntries
 // Decode a stored enum name to [T], falling back to [fallback] for a missing or
 // unrecognised value so the read never throws on a downgrade / renamed entry.
 // Shared by every preferences store under data/.
-internal inline fun <reified T : Enum<T>> String?.toEnumOr(fallback: T): T =
-    this?.let { name -> enumEntries<T>().firstOrNull { it.name == name } } ?: fallback
+internal inline fun <reified T : Enum<T>> String?.toEnumOr(fallback: T): T = this?.toEnumOrNull<T>() ?: fallback
 
-// DataStore surfaces an unreadable prefs file as an IOException on the read
-// flow. The launcher is the HOME app, so a corrupted file (e.g. after a power
-// loss mid-write) must degrade to defaults instead of crash-looping every cold
-// start. Shared by every preferences store under data/.
+// Decode a stored enum name to [T], or null when no entry carries that name (a
+// removed / renamed entry), so each caller picks its own fallback.
+internal inline fun <reified T : Enum<T>> String.toEnumOrNull(): T? = enumEntries<T>().firstOrNull { it.name == this }
+
+// Split a persisted, [separator]-joined list, dropping empty elements (a blank
+// string, a trailing separator, two separators in a row). The separator is each
+// store's own: every store persists its own list format.
+internal fun String.splitStoredList(separator: String): List<String> = split(separator).filter { it.isNotEmpty() }
+
+// Join a list to the persisted form [splitStoredList] reads: in order, no
+// trailing separator.
+internal fun Iterable<String>.joinStoredList(separator: String): String = joinToString(separator)
+
+// DataStore surfaces a prefs file it cannot read as an IOException on the read
+// flow. The launcher is the HOME app, so an unreadable file must degrade to
+// defaults instead of crash-looping every cold start. A file that cannot be
+// parsed (e.g. after a power loss mid-write) is replaced first, by
+// resetOnCorruption below, and reaches this only when the replacement itself
+// cannot be written. Shared by every preferences store under data/.
 internal fun Flow<Preferences>.catchIoAsDefaults(tag: String): Flow<Preferences> =
     catch { e ->
         if (e is IOException) {
@@ -29,6 +44,19 @@ internal fun Flow<Preferences>.catchIoAsDefaults(tag: String): Flow<Preferences>
             emit(emptyPreferences())
         } else {
             throw e
+        }
+    }
+
+// Without a handler, a file DataStore cannot parse stays on disk: every read
+// falls back to defaults and every later edit fails until the app's data is
+// cleared. Replacing the file with empty preferences discards only values that
+// are unreadable already, so later changes are saved again. The line names the
+// exception class only: a parse error can quote bytes of a file that holds
+// coordinates. Shared by every preferences store under data/.
+internal fun resetOnCorruption(tag: String): ReplaceFileCorruptionHandler<Preferences> =
+    ReplaceFileCorruptionHandler { e ->
+        emptyPreferences().also {
+            Log.w(tag, "preferences file corrupt; replaced with defaults: ${e.javaClass.simpleName}")
         }
     }
 

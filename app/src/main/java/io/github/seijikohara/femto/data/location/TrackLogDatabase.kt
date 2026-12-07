@@ -12,6 +12,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import io.github.seijikohara.femto.data.common.ProcessSingleton
 
 /**
  * One recorded GPS fix. `time_ms` is the fix's wall-clock time
@@ -69,7 +70,7 @@ internal interface TrackPointDao {
     suspend fun count(): Long
 
     @Query("SELECT MAX(time_ms) FROM track_points")
-    suspend fun newestTimeMs(): Long?
+    suspend fun newestTimeMsOrNull(): Long?
 
     // Keyset page in insert order (the single-writer recorder inserts
     // chronologically, so id order is trip/time order); the export streams
@@ -115,14 +116,17 @@ internal data class TripSummaryRow(
     val maxAltitude: Double?,
 )
 
+/**
+ * The database file name. `data_extraction_rules.xml` excludes it under the
+ * `database` domain, so a rename must move those rules too.
+ */
+internal const val TRACK_LOG_DB_NAME = "track_log.db"
+
 @Database(entities = [TrackPointEntity::class], version = 1)
 internal abstract class TrackLogDatabase : RoomDatabase() {
     abstract fun trackPointDao(): TrackPointDao
 
     companion object {
-        @Volatile
-        private var instance: TrackLogDatabase? = null
-
         // databaseBuilder().build() is lazy — the file opens on first use, on the
         // recorder's IO dispatcher, so calling get() during LocationGraph
         // construction never touches disk on the cold-start path.
@@ -132,13 +136,14 @@ internal abstract class TrackLogDatabase : RoomDatabase() {
         // must never crash on a corrupt or schema-drifted database. So a schema
         // mismatch recreates the table rather than throwing — losing the
         // recreatable history is always better than an unreadable log or a crash.
-        fun get(context: Context): TrackLogDatabase =
-            instance ?: synchronized(this) {
-                instance ?: Room
-                    .databaseBuilder(context.applicationContext, TrackLogDatabase::class.java, "track_log.db")
+        private val holder =
+            ProcessSingleton { app ->
+                Room
+                    .databaseBuilder(app, TrackLogDatabase::class.java, TRACK_LOG_DB_NAME)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
-                    .also { instance = it }
             }
+
+        fun get(context: Context): TrackLogDatabase = holder.get(context)
     }
 }

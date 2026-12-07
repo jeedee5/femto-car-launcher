@@ -21,14 +21,14 @@ plugins {
 node {
     download = true
     // renovate: datasource=node-version depName=node
-    version = "26.13.1"
+    version = "26.14.0"
     // null suppresses the plugin's own repository registration; the Node.js
     // ivy repository lives in settings.gradle.kts (FAIL_ON_PROJECT_REPOS).
     distBaseUrl = null
     // Mirrors webmap/package.json "packageManager" (the pin pnpm itself reads
     // when invoked directly); this copy provisions the Gradle-managed install.
     // renovate: datasource=npm depName=pnpm
-    pnpmVersion = "12.23.0"
+    pnpmVersion = "12.26.0"
     nodeProjectDir = file("../webmap")
 }
 
@@ -84,18 +84,20 @@ val localProperties =
             ?.inputStream()
             ?.use { load(it) }
     }
-val geocoderBaseUrl = localProperties.getProperty("GEOCODER_BASE_URL", "")
-val geocoderApiKey = localProperties.getProperty("GEOCODER_API_KEY", "")
-val weatherBaseUrl = localProperties.getProperty("WEATHER_BASE_URL", "https://api.met.no/")
-val fontsMetadataBaseUrl = localProperties.getProperty("FONTS_METADATA_BASE_URL", "https://fonts.google.com/")
-val mapTileHost = localProperties.getProperty("MAP_TILE_HOST", "https://tiles.openfreemap.org")
-val mapTerrainTileJsonUrl =
-    localProperties.getProperty("MAP_TERRAIN_TILEJSON_URL", "https://tiles.mapterhorn.com/tilejson.json")
-val updateFeedBaseUrl =
-    localProperties.getProperty(
-        "UPDATE_FEED_BASE_URL",
-        "https://github.com/seijikohara/femto-car-launcher/releases",
+
+// Endpoint name to default: each name is both the local.properties key and the
+// BuildConfig field name. The declaration order is the field order in BuildConfig.
+val endpointDefaults =
+    mapOf(
+        "GEOCODER_BASE_URL" to "",
+        "GEOCODER_API_KEY" to "",
+        "WEATHER_BASE_URL" to "https://api.met.no/",
+        "FONTS_METADATA_BASE_URL" to "https://fonts.google.com/",
+        "MAP_TILE_HOST" to "https://tiles.openfreemap.org",
+        "MAP_TERRAIN_TILEJSON_URL" to "https://tiles.mapterhorn.com/tilejson.json",
+        "UPDATE_FEED_BASE_URL" to "https://github.com/seijikohara/femto-car-launcher/releases",
     )
+
 // Release signing is driven entirely by environment variables so CI can sign
 // both channels' release APKs without committing a keystore, while a local
 // `assembleStableRelease` / `assembleNightlyRelease` stays unsigned (no signing
@@ -123,14 +125,16 @@ android {
     namespace = "io.github.seijikohara.femto"
     // The compile target is the floor the Compose libraries the BOM resolves
     // declare; a lower one fails the AAR metadata check. minSdk stays 33
-    // (Android 13) and targetSdk stays 36 — only the compile target advances,
-    // not the supported-device floor or the runtime opt-in.
+    // (Android 13). targetSdk stays 36: the app is distributed outside the
+    // stores, so no store deadline forces 37, and raising it needs a device
+    // pass against the API 37 behavior changes.
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
 
     // Pinned NDK for the native Vulkan trip-flyover renderer (app/src/main/cpp).
-    // The version lives in the catalog (SSOT); CI provisions the same NDK.
+    // The version lives in the catalog (SSOT). No CI step provisions an NDK: AGP
+    // resolves ndkVersion from the SDK on the runner.
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
@@ -157,13 +161,9 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "GEOCODER_BASE_URL", "\"${geocoderBaseUrl}\"")
-        buildConfigField("String", "GEOCODER_API_KEY", "\"${geocoderApiKey}\"")
-        buildConfigField("String", "WEATHER_BASE_URL", "\"${weatherBaseUrl}\"")
-        buildConfigField("String", "FONTS_METADATA_BASE_URL", "\"${fontsMetadataBaseUrl}\"")
-        buildConfigField("String", "MAP_TILE_HOST", "\"${mapTileHost}\"")
-        buildConfigField("String", "MAP_TERRAIN_TILEJSON_URL", "\"${mapTerrainTileJsonUrl}\"")
-        buildConfigField("String", "UPDATE_FEED_BASE_URL", "\"${updateFeedBaseUrl}\"")
+        endpointDefaults.forEach { (name, default) ->
+            buildConfigField("String", name, "\"${localProperties.getProperty(name, default)}\"")
+        }
         // CI always injects VERSION_CODE (and a local E2E build can too); a plain
         // local build never sets it, so it stays versionCode 1 / debug-signed and
         // must never see "update available" — it would find one and then fail the
@@ -277,9 +277,28 @@ android {
             // Returning defaults lets the void Log calls no-op instead.
             isReturnDefaultValues = true
             // The screenshot-catalog generator (DashboardCatalogTest) renders
-            // 960 images; it belongs to the generateCatalog task below, never to
-            // `test` / verifyRoborazziStableDebug.
-            all { it.useJUnit { excludeCategories(catalogCategory) } }
+            // the full matrix (CatalogMatrix.kt); it belongs to the generateCatalog
+            // task below, never to `test` / verifyRoborazziStableDebug.
+            all {
+                it.useJUnit { excludeCategories(catalogCategory) }
+                // The contract tests read these sources as text: the map page, its
+                // build target, the region script and the website's settings page.
+                // As declared inputs, an edit to one of them alone re-runs the tests
+                // instead of leaving the task up to date or served from the cache;
+                // relative paths keep the cache key the same on every machine.
+                it.inputs
+                    .dir("../webmap/src")
+                    .withPropertyName("contractSourcesWebMap")
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
+                it.inputs
+                    .files(
+                        "../webmap/index.html",
+                        "../webmap/vite.config.ts",
+                        "../scripts/update-shortbread-regions.mjs",
+                        "../docs/src/content/pages/settings.mdx",
+                    ).withPropertyName("contractSourcesOther")
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
+            }
         }
     }
     lint {
@@ -287,6 +306,23 @@ android {
         // dominated CI lint time (~63s combined, vs ~1s for the main sources); test-code
         // lint findings carry little value since tests are not shipped.
         ignoreTestSources = true
+        warningsAsErrors = true
+        // Reported, never failing: the named exceptions in AGENTS.md#no-suppress.
+        // NewerVersionAvailable runs although nothing enables it, looking up every
+        // catalog library online; failing on it would turn every PR red on any
+        // upstream release, and keeping versions current is the dependency updates' job.
+        informational += setOf("OldTargetApi", "AndroidGradlePluginVersion", "NewerVersionAvailable")
+        // android10 fork: with minSdk 29, InlinedApi flags every API 30-33 constant (POST_NOTIFICATIONS,
+        // ApplicationExitInfo reasons, ...). Inlined constants are harmless below their level, so it reports
+        // only; NewApi, which catches the calls that would crash, still fails the build.
+        informational += "InlinedApi"
+    }
+}
+
+// Every compilation of :app, main and test alike: a warning is fixed at its source (AGENTS.md#no-suppress).
+kotlin {
+    compilerOptions {
+        allWarningsAsErrors = true
     }
 }
 
@@ -366,6 +402,15 @@ dependencies {
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.kotlin.test)
+
+    constraints {
+        // A floor, not a dependency: media3 brings in Guava, and the release it asks for is inside
+        // GHSA-xxph-c9ww-hj94. The app never deserializes Guava collections, the advisory's path, but the
+        // raise is cheap and clears the alert. Drop it once media3 asks for a fixed release on its own.
+        implementation(libs.guava) {
+            because("GHSA-xxph-c9ww-hj94: media3 brings in an affected Guava release")
+        }
+    }
 }
 
 // The dashboard screenshot catalog for the project website (docs/): every

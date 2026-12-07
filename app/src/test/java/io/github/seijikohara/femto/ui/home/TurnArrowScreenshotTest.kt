@@ -12,11 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.LayoutDirection
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.seijikohara.femto.testfixtures.ScreenshotCompareOptions
+import io.github.seijikohara.femto.testfixtures.goldenPath
 import io.github.seijikohara.femto.ui.home.components.TurnArrowGrid
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import org.junit.Rule
@@ -34,7 +35,7 @@ import kotlin.test.assertTrue
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [33], qualifiers = "w880dp-h480dp-xhdpi")
+@Config(qualifiers = "w880dp-h480dp-xhdpi")
 class TurnArrowScreenshotTest {
     @get:Rule
     val rule = createComposeRule()
@@ -67,7 +68,7 @@ class TurnArrowScreenshotTest {
     private fun capture(
         name: String,
         darkTheme: Boolean,
-    ) = captureRoboImage(filePath = "src/test/screenshots/$name.png", roborazziOptions = ScreenshotCompareOptions) {
+    ) = captureRoboImage(filePath = goldenPath(name), roborazziOptions = ScreenshotCompareOptions) {
         FemtoTheme(darkTheme = darkTheme) {
             // The grid's own backdrop carried to the window's edges, so the dark capture has no white band.
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) { TurnArrowGrid() }

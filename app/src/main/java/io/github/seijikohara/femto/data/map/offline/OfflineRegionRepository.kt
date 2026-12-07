@@ -4,11 +4,12 @@ import android.content.Context
 import android.os.storage.StorageManager
 import android.util.Log
 import androidx.core.content.getSystemService
+import io.github.seijikohara.femto.data.common.HttpClients
+import io.github.seijikohara.femto.data.common.ProcessSingleton
 import io.github.seijikohara.femto.data.common.download.ProbeResult
 import io.github.seijikohara.femto.data.common.download.RemoteFile
 import io.github.seijikohara.femto.data.common.download.TransferResult
 import io.github.seijikohara.femto.data.common.download.allocatableBytesOrZero
-import io.github.seijikohara.femto.data.common.download.downloadHttpClient
 import io.github.seijikohara.femto.data.common.download.hasRoomFor
 import io.github.seijikohara.femto.data.common.femtoUserAgent
 import io.github.seijikohara.femto.data.display.DisplayPreferences
@@ -39,93 +40,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
 
 private const val TAG = "OfflineRegionRepository"
 
 private const val ROOT_DIR = "offline_map"
 private const val INDEX_CACHE_PATH = "offline_map/index-v1.json"
-private const val INDEX_ETAG_SUFFIX = ".etag"
-private const val SIZE_SNAPSHOT_ASSET = "map/offline/shortbread-regions.json"
+internal const val SIZE_SNAPSHOT_ASSET = "map/offline/shortbread-regions.json"
 
 private val SavedRegionOrder = compareBy<SavedRegion, String>(String.CASE_INSENSITIVE_ORDER) {
     it.name
 }.thenBy { it.id }
-
-internal data class SavedRegion(
-    val id: String,
-    val name: String,
-    val sizeBytes: Long,
-    /** The Last-Modified of the file the region was saved from. */
-    val dataDateEpochMs: Long?,
-    val savedAtEpochMs: Long,
-)
-
-internal enum class RegionDownloadPhase { RUNNING, VERIFYING, PAUSED, FAILED }
-
-internal enum class RegionDownloadFailure { NETWORK, STORAGE, NO_SPACE, OVER_LIMIT, GONE, CORRUPT }
-
-internal data class RegionDownload(
-    val regionId: String,
-    val name: String,
-    val receivedBytes: Long,
-    val totalBytes: Long,
-    val phase: RegionDownloadPhase,
-    /** Why a download is paused or failed; null while it runs, and for one restored after a restart. */
-    val failure: RegionDownloadFailure? = null,
-)
-
-internal data class OfflineRegionsState(
-    val loaded: Boolean = false,
-    /** By name, case-insensitive. */
-    val saved: List<SavedRegion> = emptyList(),
-    val download: RegionDownload? = null,
-    val usedBytes: Long = 0,
-    val freeBytes: Long = 0,
-)
-
-internal sealed interface RegionCatalogResult {
-    data class Loaded(
-        val catalog: RegionCatalog,
-        /** The smallest region with a file around the position, unless it or a region above it is saved. */
-        val suggestedId: String?,
-    ) : RegionCatalogResult
-
-    data object Unavailable : RegionCatalogResult
-}
-
-/** What saving one region would take, judged when it is asked for. */
-internal sealed interface RegionOffer {
-    data class Ready(
-        val region: CatalogRegion,
-        val file: RemoteFile,
-        val usedAfterBytes: Long,
-        val limitBytes: Long?,
-        val freeBytes: Long,
-        /** The place that answered with [file], which the download fetches from. */
-        val fileUrl: String = region.fileUrl,
-    ) : RegionOffer
-
-    data class OverLimit(
-        val region: CatalogRegion,
-        val sizeBytes: Long,
-        val overByBytes: Long,
-        val limitBytes: Long,
-    ) : RegionOffer
-
-    data class NoSpace(
-        val region: CatalogRegion,
-        val sizeBytes: Long,
-        val freeBytes: Long,
-    ) : RegionOffer
-
-    data class Unavailable(
-        val region: CatalogRegion,
-        val reason: Reason,
-    ) : RegionOffer {
-        enum class Reason { NETWORK, GONE, SIZE_UNKNOWN, BUSY, ALREADY_SAVED }
-    }
-}
 
 /**
  * The saved map regions and the one download that may run, shared by the sheet and Diagnostics.
@@ -142,22 +66,16 @@ internal class OfflineRegionRepository internal constructor(
     private val feed: RegionFeed,
     private val check: RegionFileCheck,
     private val limit: suspend () -> OfflineStorageLimit,
-    private val sizes: suspend () -> Map<String, Long>,
-    private val indexCache: File,
+    private val index: RegionIndexCache,
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
-) {
+) : OfflineRegionsPort {
     private val _state = MutableStateFlow(OfflineRegionsState())
-    val state: StateFlow<OfflineRegionsState> = _state.asStateFlow()
+    override val state: StateFlow<OfflineRegionsState> = _state.asStateFlow()
 
     // Not reentrant: entry points call load() before they take it.
     private val lock = Mutex()
-
-    // The transport writes the index through one temporary file beside it, so two fetches must not overlap.
-    private val indexLock = Mutex()
-
-    private val indexEtagFile = indexCache.resolveSibling(indexCache.name + INDEX_ETAG_SUFFIX)
 
     // The record a download started or paused with; null when no record of ours is on disk. A running transfer
     // may store a newer one for another file, and leaves it here when it pauses. Guarded by [lock].
@@ -167,7 +85,7 @@ internal class OfflineRegionRepository internal constructor(
     private var transferJob: Job? = null
 
     /** Repair what a stopped process left, list the saved regions, and restore a pending download; idempotent. */
-    suspend fun load() {
+    override suspend fun load() {
         if (_state.value.loaded) return
         lock.withLock {
             if (_state.value.loaded) return@withLock
@@ -186,19 +104,19 @@ internal class OfflineRegionRepository internal constructor(
      * The suggestion is the smallest region with a file around the position, unless that region or one above it is
      * saved.
      */
-    suspend fun catalog(
+    override suspend fun catalog(
         longitude: Double?,
         latitude: Double?,
     ): RegionCatalogResult {
         load()
-        return indexLock
-            .withLock { fetchedCatalogOrNull() }
+        return index
+            .catalogOrNull()
             ?.let { RegionCatalogResult.Loaded(it, it.suggestionOrNull(longitude, latitude)) }
             ?: RegionCatalogResult.Unavailable
     }
 
     /** Judge what saving [region] would take now; a download starts only from a [RegionOffer.Ready]. */
-    suspend fun offer(region: CatalogRegion): RegionOffer {
+    override suspend fun offer(region: CatalogRegion): RegionOffer {
         load()
         return when {
             isSaved(region.id) -> {
@@ -247,7 +165,7 @@ internal class OfflineRegionRepository internal constructor(
         }
 
     /** Start the download [offer] describes, unless a download exists or its region has been saved since. */
-    fun start(offer: RegionOffer.Ready) {
+    override fun start(offer: RegionOffer.Ready) {
         scope.launch {
             load()
             lock.withLock {
@@ -257,7 +175,7 @@ internal class OfflineRegionRepository internal constructor(
     }
 
     /** Continue a paused download from its part, when the rest of its file still fits the free space. */
-    fun resume() {
+    override fun resume() {
         scope.launch {
             load()
             lock.withLock {
@@ -268,7 +186,7 @@ internal class OfflineRegionRepository internal constructor(
     }
 
     /** Stop the download in any phase, discard its part and its record, and clear it from the state. */
-    fun cancel() {
+    override fun cancel() {
         scope.launch {
             load()
             lock.withLock {
@@ -277,10 +195,7 @@ internal class OfflineRegionRepository internal constructor(
                 transferJob = null
                 val download = _state.value.download ?: return@withLock
                 if (pendingRecord != null) {
-                    withContext(ioDispatcher) {
-                        files.partFile(download.regionId).delete()
-                        files.discardPending()
-                    }
+                    withContext(ioDispatcher) { files.discardDownload(download.regionId) }
                 }
                 pendingRecord = null
                 publish { null }
@@ -289,7 +204,7 @@ internal class OfflineRegionRepository internal constructor(
     }
 
     /** Remove a saved region's files; an id that is not saved changes nothing. */
-    suspend fun delete(regionId: String) {
+    override suspend fun delete(regionId: String) {
         load()
         lock.withLock {
             if (isSaved(regionId)) {
@@ -300,29 +215,6 @@ internal class OfflineRegionRepository internal constructor(
     }
 
     private fun isSaved(id: String): Boolean = _state.value.saved.any { it.id == id }
-
-    private suspend fun fetchedCatalogOrNull(): RegionCatalog? {
-        // Without the cached file a 304 would leave nothing to read, so its ETag goes only with it.
-        val etag = withContext(ioDispatcher) { indexEtagFile.takeIf { indexCache.isFile }?.textOrNull() }
-        val result = feed.index(indexCache, etag)
-        return withContext(ioDispatcher) {
-            if (result is IndexResult.Fresh) storeIndexEtag(result.etag)
-            // A cached file that does not parse must be fetched whole next time, not revalidated into another 304.
-            cachedCatalogOrNull(sizes()).also { if (it == null) indexEtagFile.delete() }
-        }
-    }
-
-    // An ETag that cannot be stored must not stay behind beside a newer body.
-    private fun storeIndexEtag(etag: String?) {
-        if (etag == null || runCatching { indexEtagFile.writeText(etag) }.isFailure) indexEtagFile.delete()
-    }
-
-    private fun cachedCatalogOrNull(sizes: Map<String, Long>): RegionCatalog? =
-        try {
-            indexCache.inputStream().buffered().use { regionCatalogOrNull(it, sizes) }
-        } catch (_: IOException) {
-            null
-        }
 
     private fun RegionCatalog.suggestionOrNull(
         longitude: Double?,
@@ -347,21 +239,36 @@ internal class OfflineRegionRepository internal constructor(
         fileUrl: String,
     ): RegionOffer {
         val limitBytes = limit().bytes
-        val (keptBytes, freeBytes) = withContext(ioDispatcher) { files.keptBytes() to files.freeBytes() }
+        return when (val fit = withContext(ioDispatcher) { fitOf(limitBytes, file.sizeBytes) }) {
+            is Fit.OverLimit -> {
+                RegionOffer.OverLimit(region, file.sizeBytes, fit.decision.overByBytes, fit.decision.limitBytes)
+            }
+
+            is Fit.NoSpace -> {
+                RegionOffer.NoSpace(region, file.sizeBytes, fit.freeBytes)
+            }
+
+            is Fit.Fits -> {
+                RegionOffer.Ready(region, file, fit.keptBytes + file.sizeBytes, limitBytes, fit.freeBytes, fileUrl)
+            }
+        }
+    }
+
+    // The admission rule of a new download, shared by its offer and a restart on another file: the limit is judged
+    // before the free space. Blocking: the callers run it on [ioDispatcher].
+    private fun fitOf(
+        limitBytes: Long?,
+        incomingBytes: Long,
+        extraFreeBytes: Long = 0,
+    ): Fit {
+        val keptBytes = files.keptBytes()
+        val freeBytes = files.freeBytes() + extraFreeBytes
         val decision =
-            storageDecision(limitBytes, keptBytes, reservedBytes = 0, replacedBytes = 0, incomingBytes = file.sizeBytes)
+            storageDecision(limitBytes, keptBytes, reservedBytes = 0, replacedBytes = 0, incomingBytes = incomingBytes)
         return when (decision) {
-            is StorageDecision.OverLimit -> {
-                RegionOffer.OverLimit(region, file.sizeBytes, decision.overByBytes, decision.limitBytes)
-            }
-
-            StorageDecision.Allowed if !hasRoomFor(file.sizeBytes, freeBytes) -> {
-                RegionOffer.NoSpace(region, file.sizeBytes, freeBytes)
-            }
-
-            StorageDecision.Allowed -> {
-                RegionOffer.Ready(region, file, keptBytes + file.sizeBytes, limitBytes, freeBytes, fileUrl)
-            }
+            is StorageDecision.OverLimit -> Fit.OverLimit(decision)
+            StorageDecision.Allowed if !hasRoomFor(incomingBytes, freeBytes) -> Fit.NoSpace(freeBytes)
+            StorageDecision.Allowed -> Fit.Fits(keptBytes, freeBytes)
         }
     }
 
@@ -445,22 +352,13 @@ internal class OfflineRegionRepository internal constructor(
     ): RegionDownloadFailure? {
         val limitBytes = limit().bytes
         return withContext(ioDispatcher) {
-            val decision =
-                storageDecision(
-                    limitBytes,
-                    files.keptBytes(),
-                    reservedBytes = 0,
-                    replacedBytes = 0,
-                    incomingBytes = file.sizeBytes,
-                )
             val part = files.partFile(record.id)
-            val freeBytes = files.freeBytes() + part.length()
-            when {
-                decision is StorageDecision.OverLimit -> OVER_LIMIT
+            when (fitOf(limitBytes, file.sizeBytes, extraFreeBytes = part.length())) {
+                is Fit.OverLimit -> OVER_LIMIT
 
-                !hasRoomFor(file.sizeBytes, freeBytes) -> NO_SPACE
+                is Fit.NoSpace -> NO_SPACE
 
-                else -> STORAGE.takeUnless {
+                is Fit.Fits -> STORAGE.takeUnless {
                     (part.delete() || !part.exists()) &&
                         files.writePending(record.forFile(file))
                 }
@@ -508,10 +406,7 @@ internal class OfflineRegionRepository internal constructor(
         record: PendingDownloadRecord,
         failure: RegionDownloadFailure,
     ) {
-        withContext(ioDispatcher) {
-            files.partFile(record.id).delete()
-            files.discardPending()
-        }
+        withContext(ioDispatcher) { files.discardDownload(record.id) }
         pendingRecord = null
         publish { record.download(receivedBytes = 0, FAILED, failure) }
     }
@@ -538,11 +433,9 @@ internal class OfflineRegionRepository internal constructor(
     }
 
     companion object {
-        @Volatile
-        private var instance: OfflineRegionRepository? = null
+        private val holder = ProcessSingleton(::create)
 
-        fun get(context: Context): OfflineRegionRepository =
-            instance ?: synchronized(this) { instance ?: create(context.applicationContext).also { instance = it } }
+        fun get(context: Context): OfflineRegionRepository = holder.get(context)
 
         private fun create(app: Context): OfflineRegionRepository {
             val display = DisplayPreferences(app)
@@ -550,17 +443,23 @@ internal class OfflineRegionRepository internal constructor(
             val snapshotSizes by lazy { snapshotSizesOf(app) }
             val noBackupDir = app.noBackupFilesDir
             val storage = app.getSystemService<StorageManager>()
+            val feed = RegionFeedApi(HttpClients.download, femtoUserAgent)
             return OfflineRegionRepository(
                 files =
                     OfflineRegionFiles(
                         root = File(noBackupDir, ROOT_DIR),
                         usableBytes = { storage?.allocatableBytesOrZero(noBackupDir) ?: 0L },
                     ),
-                feed = RegionFeedApi(downloadHttpClient(), femtoUserAgent),
+                feed = feed,
                 check = SqliteRegionFileCheck,
                 limit = { display.settings.first().offlineStorageLimit },
-                sizes = { snapshotSizes },
-                indexCache = File(app.cacheDir, INDEX_CACHE_PATH),
+                index =
+                    RegionIndexCache(
+                        feed = feed,
+                        indexCache = File(app.cacheDir, INDEX_CACHE_PATH),
+                        sizes = { snapshotSizes },
+                        ioDispatcher = Dispatchers.IO,
+                    ),
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             )
         }
@@ -573,7 +472,21 @@ internal class OfflineRegionRepository internal constructor(
     }
 }
 
-private fun File.textOrNull(): String? = runCatching { readText() }.getOrNull()?.takeIf { it.isNotEmpty() }
+/** Whether a file fits the storage limit and the free space, with the figures the answer was judged on. */
+private sealed interface Fit {
+    data class Fits(
+        val keptBytes: Long,
+        val freeBytes: Long,
+    ) : Fit
+
+    data class OverLimit(
+        val decision: StorageDecision.OverLimit,
+    ) : Fit
+
+    data class NoSpace(
+        val freeBytes: Long,
+    ) : Fit
+}
 
 private fun RegionOffer.Ready.pendingRecord(): PendingDownloadRecord =
     PendingDownloadRecord(

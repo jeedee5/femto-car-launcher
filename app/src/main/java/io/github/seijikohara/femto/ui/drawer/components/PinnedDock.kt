@@ -2,73 +2,54 @@ package io.github.seijikohara.femto.ui.drawer.components
 
 import android.content.ComponentName
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.painter.BitmapPainter
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.createBitmap
 import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.apps.AppEntry
 import io.github.seijikohara.femto.data.apps.DrawerIconSize
+import io.github.seijikohara.femto.data.apps.key
+import io.github.seijikohara.femto.ui.common.EditDoneButton
+import io.github.seijikohara.femto.ui.common.FemtoHorizontalDivider
+import io.github.seijikohara.femto.ui.common.RemoveBadge
+import io.github.seijikohara.femto.ui.common.ReorderDragState
+import io.github.seijikohara.femto.ui.common.rememberReorderInputs
+import io.github.seijikohara.femto.ui.common.reorderDrag
 import io.github.seijikohara.femto.ui.drawer.DrawerDimensions
 import io.github.seijikohara.femto.ui.drawer.dimensions
-import io.github.seijikohara.femto.ui.home.components.EditDoneButton
-import io.github.seijikohara.femto.ui.home.components.FemtoHorizontalDivider
-import io.github.seijikohara.femto.ui.home.components.RemoveBadge
-import io.github.seijikohara.femto.ui.home.components.reorderByDrag
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
-import io.github.seijikohara.femto.ui.theme.FemtoIcon
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import io.github.seijikohara.femto.ui.theme.PreviewLightDark
-import io.github.seijikohara.femto.ui.theme.tileLabel
-import kotlin.math.abs
-
-private val DockIconLabelGap = 4.dp
-private val DockVerticalPadding = 8.dp
 
 /**
- * Pinned-apps dock fixed at the bottom of the drawer sheet: a horizontally
+ * Pinned-apps dock fixed at the bottom of the apps panel: a horizontally
  * scrolling row of icon + label tiles in pin order, separated from the
  * scrolling app grid by a hairline seam over the panel glass. Tap launches.
  *
  * Reordering and unpinning live behind one explicit **edit mode** — the shared
  * interaction the dashboard dock uses too — rather than overloading the tap.
- * Long-press any tile enters edit mode: from that same gesture the held tile
- * drags to reorder (it follows the finger and swaps as it crosses neighbours,
+ * Long-press any tile enters edit mode: there a plain press-drag on a tile
+ * reorders it (it follows the finger and swaps as it crosses neighbours,
  * committing through [onReorder] on lift), each tile shows a remove (×) badge
  * that unpins via [onUnpin], and a "Done" control exits. A normal tap launches
  * only while NOT editing. App info / uninstall are reached from the app grid's
@@ -96,14 +77,13 @@ internal fun PinnedDock(
     // frame; the persisted order arrives back through [apps] and re-seeds it.
     val order = remember(apps) { apps.toMutableStateList() }
     var editing by remember { mutableStateOf(false) }
-    var draggingKey by remember { mutableStateOf<String?>(null) }
-    var dragDelta by remember { mutableFloatStateOf(0f) }
-    var dragTravelled by remember { mutableStateOf(false) }
+    val drag = remember { ReorderDragState<String>() }
+    val inputs = rememberReorderInputs(order = order, keyOf = { it.key }, revertTo = apps, onCommit = onReorder)
     val stepPx = with(LocalDensity.current) { (dimensions.tileWidth + FemtoDimens.GridGutter).toPx() }
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         contentPadding =
-            PaddingValues(horizontal = FemtoDimens.ScreenPadding, vertical = DockVerticalPadding),
+            PaddingValues(horizontal = FemtoDimens.ScreenPadding, vertical = TileRowVerticalPadding),
         horizontalArrangement = Arrangement.spacedBy(FemtoDimens.GridGutter),
         // Centre the taller "Done" chip (added as a trailing item in edit mode)
         // against the icon+label tiles rather than top-aligning it.
@@ -113,9 +93,9 @@ internal fun PinnedDock(
         // the same reason the dashboard dock's edit strip does not scroll.
         userScrollEnabled = !editing,
     ) {
-        items(items = order, key = { it.componentName.flattenToString() }) { entry ->
-            val key = entry.componentName.flattenToString()
-            val dragging = draggingKey == key
+        items(items = order, key = { it.key }) { entry ->
+            val key = entry.key
+            val dragging = drag.draggingKey == key
             DockTile(
                 entry = entry,
                 dimensions = dimensions,
@@ -129,51 +109,19 @@ internal fun PinnedDock(
                         // the finger; everyone else stays put (the swap
                         // animation is the position change itself).
                         .zIndex(if (dragging) 1f else 0f)
-                        .graphicsLayer { translationX = if (dragging) dragDelta else 0f }
+                        .graphicsLayer { translationX = if (dragging) drag.dragDelta else 0f }
                         // Immediate drag ONLY in edit mode (entered by the tile's
                         // long-press below), matching the dashboard dock: a plain
                         // press-drag on a tile reorders — no second long-press.
                         .then(
                             if (editing) {
-                                Modifier.pointerInput(key, stepPx) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            draggingKey = key
-                                            dragDelta = 0f
-                                            dragTravelled = false
-                                        },
-                                        onDrag = { change, amount ->
-                                            change.consume()
-                                            dragDelta += amount.x
-                                            if (abs(dragDelta) > viewConfiguration.touchSlop) {
-                                                dragTravelled = true
-                                            }
-                                            val index = order.indexOfFirst { it.componentName.flattenToString() == key }
-                                            val (reordered, residual) =
-                                                reorderByDrag(order.toList(), index, dragDelta, stepPx)
-                                            if (reordered.size == order.size && reordered != order.toList()) {
-                                                order.clear()
-                                                order.addAll(reordered)
-                                            }
-                                            dragDelta = residual
-                                        },
-                                        onDragEnd = {
-                                            if (dragTravelled) {
-                                                onReorder(order.map { it.componentName.flattenToString() })
-                                            }
-                                            draggingKey = null
-                                            dragDelta = 0f
-                                        },
-                                        onDragCancel = {
-                                            if (dragTravelled) {
-                                                order.clear()
-                                                order.addAll(apps)
-                                            }
-                                            draggingKey = null
-                                            dragDelta = 0f
-                                        },
-                                    )
-                                }
+                                Modifier.reorderDrag(
+                                    state = drag,
+                                    key = key,
+                                    inputs = inputs,
+                                    stepPx = stepPx,
+                                    vertical = false,
+                                )
                             } else {
                                 Modifier
                             },
@@ -200,7 +148,9 @@ private fun DockTile(
     onEnterEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) = Box(modifier = modifier) {
-    Column(
+    AppIconLabel(
+        entry = entry,
+        iconSize = dimensions.gridIconSize,
         modifier =
             Modifier
                 .width(dimensions.tileWidth)
@@ -214,32 +164,14 @@ private fun DockTile(
                         Modifier
                     } else {
                         Modifier.combinedClickable(
+                            role = Role.Button,
+                            onLongClickLabel = stringResource(R.string.dock_edit),
                             onClick = { onLaunch(entry.componentName) },
                             onLongClick = onEnterEdit,
                         )
                     },
                 ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            painter = BitmapPainter(entry.icon.asImageBitmap()),
-            contentDescription = entry.label,
-            tint = Color.Unspecified,
-            modifier = Modifier.size(dimensions.gridIconSize),
-        )
-        Spacer(Modifier.height(DockIconLabelGap))
-        // Same deterministic line box as the grid tiles (see tileLabel), so
-        // dock tiles measure identically across scripts and fallbacks.
-        Text(
-            text = entry.label,
-            style = MaterialTheme.typography.tileLabel(),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    )
     if (editing) {
         RemoveBadge(
             label = stringResource(R.string.drawer_remove_pin),

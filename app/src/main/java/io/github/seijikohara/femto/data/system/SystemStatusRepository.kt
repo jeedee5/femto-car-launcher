@@ -1,12 +1,11 @@
-@file:OptIn(ExperimentalCoroutinesApi::class) // flatMapLatest / transformLatest below.
+@file:OptIn(ExperimentalCoroutinesApi::class) // transformLatest below.
 
 package io.github.seijikohara.femto.data.system
 
-import android.annotation.SuppressLint
+import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,22 +17,22 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.telephony.PhoneStateListener
 import android.telephony.SignalStrength
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
-import io.github.seijikohara.femto.data.common.hasBluetoothConnectPermission
+import io.github.seijikohara.femto.data.common.broadcastFlow
 import io.github.seijikohara.femto.data.common.hasReadPhoneStatePermission
 import io.github.seijikohara.femto.data.location.LocationRepository
 import io.github.seijikohara.femto.data.location.TripRepository
-import io.github.seijikohara.femto.data.location.hasFineLocationPermission
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,7 +46,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -87,7 +85,6 @@ internal class SystemStatusRepository(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val connectivity: ConnectivityManager? = context.getSystemService()
-    private val wifiManager: WifiManager? = context.getSystemService()
     private val bluetoothManager: BluetoothManager? = context.getSystemService()
     private val telephonyManager: TelephonyManager? = context.getSystemService()
     private val locationManager: LocationManager? = context.getSystemService()
@@ -233,37 +230,54 @@ internal class SystemStatusRepository(
             // telephony-less unit), so it needs no onStart — adding one would
             // emit a spurious false->null transition before the seed.
             cellularFlow(),
-            wifiFlow().onStart { emit(WifiReading(connected = false, level = 0)) },
+            wifiFlow().onStart { emit(WifiReading.Disconnected) },
         ) { cellularConnected, wifi ->
             ConnectivitySignals(cellularConnected = cellularConnected, wifi = wifi)
         }
 
     private fun wifiFlow(): Flow<WifiReading> {
-        val cm = connectivity ?: return flowOf(WifiReading(connected = false, level = 0))
-        return callbackFlow {
+        val cm = connectivity ?: return flowOf(WifiReading.Disconnected)
+        return transportFlow(cm, NetworkCapabilities.TRANSPORT_WIFI, lost = WifiReading.Disconnected) { caps ->
+            WifiReading(connected = caps.isValidated(NetworkCapabilities.TRANSPORT_WIFI), level = wifiLevelFrom(caps))
+        }
+    }
+
+    // Per-transport dock state: [read] of each capability change of a network
+    // carrying [transport], and [lost] when such a network goes. No initial
+    // value: a caller seeds its own, since no callback fires while no network
+    // of the transport is present.
+    private fun <T> transportFlow(
+        cm: ConnectivityManager,
+        transport: Int,
+        lost: T,
+        read: (NetworkCapabilities) -> T,
+    ): Flow<T> =
+        callbackFlow {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(
                     network: Network,
                     caps: NetworkCapabilities,
                 ) {
-                    val connected =
-                        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    trySend(WifiReading(connected = connected, level = wifiLevelFrom(caps)))
+                    trySend(read(caps))
                 }
 
                 override fun onLost(network: Network) {
-                    trySend(WifiReading(connected = false, level = 0))
+                    trySend(lost)
                 }
             }
             val request = NetworkRequest
                 .Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(transport)
                 .build()
             cm.registerNetworkCallback(request, callback)
             awaitClose { cm.unregisterNetworkCallback(callback) }
         }
-    }
+
+    // What "connected" means for a per-transport dock indicator.
+    private fun NetworkCapabilities.isValidated(transport: Int): Boolean =
+        hasTransport(transport) && hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+    private fun hasTelephony(): Boolean = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
 
     // NetworkCapabilities.getSignalStrength() (API 30) returns the Wi-Fi RSSI in
     // dBm reactively via onCapabilitiesChanged, so no RSSI_CHANGED_ACTION poll is
@@ -273,12 +287,7 @@ internal class SystemStatusRepository(
     // an OEM-configurable ceiling through the Wi-Fi service, which neither pins
     // the dock's fixed 0..MAX_SIGNAL_LEVEL range nor runs under Robolectric.
     private fun wifiLevelFrom(caps: NetworkCapabilities): Int {
-        val rssi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            caps.signalStrength
-        } else {
-            @Suppress("DEPRECATION")
-            wifiManager?.connectionInfo?.rssi ?: Int.MIN_VALUE
-        }
+        val rssi = caps.signalStrength
         if (rssi == Int.MIN_VALUE) return 0
         return when {
             rssi <= WIFI_MIN_RSSI_DBM -> 0
@@ -295,35 +304,12 @@ internal class SystemStatusRepository(
      */
     private fun cellularFlow(): Flow<Boolean?> {
         val cm = connectivity ?: return flowOf(null)
-        if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
-            return flowOf(null)
-        }
-        return callbackFlow {
-            // Seed disconnected so combine has an initial cellular value even when
-            // no cellular network is currently present to fire the callback.
-            trySend(false)
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(
-                    network: Network,
-                    caps: NetworkCapabilities,
-                ) {
-                    trySend(
-                        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
-                    )
-                }
-
-                override fun onLost(network: Network) {
-                    trySend(false)
-                }
-            }
-            val request = NetworkRequest
-                .Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-                .build()
-            cm.registerNetworkCallback(request, callback)
-            awaitClose { cm.unregisterNetworkCallback(callback) }
-        }
+        if (!hasTelephony()) return flowOf(null)
+        // Seed disconnected so combine has an initial cellular value even when
+        // no cellular network is currently present to fire the callback.
+        return transportFlow(cm, NetworkCapabilities.TRANSPORT_CELLULAR, lost = false) { caps ->
+            caps.isValidated(NetworkCapabilities.TRANSPORT_CELLULAR)
+        }.onStart { emit(false) }
     }
 
     /**
@@ -333,31 +319,29 @@ internal class SystemStatusRepository(
      * (minSdk 33), reading [SignalStrength.getLevel] reactively on a background
      * executor.
      *
-     * Re-registers on a late permission grant, mirroring [bluetoothFlow]'s use of
-     * [SystemPermissionSignals.refreshes]: that signal fires when a runtime
-     * permission result lands. A `READ_PHONE_STATE` grant from the in-app dialog
-     * leaves the activity PAUSED (not STOPPED), so the level would otherwise stay
+     * Re-registers on a late `READ_PHONE_STATE` grant
+     * ([SystemPermissionSignals.rerunOnGrant]); without it the level would stay
      * null until the next signal change. Unlike Bluetooth the level only arrives
-     * asynchronously via the callback, so each refresh restarts the underlying
-     * callbackFlow (which re-checks the permission and registers when now granted)
-     * rather than re-reading a synchronous value. The outer [statusFlow] keeps its
-     * `distinctUntilChanged`, so an unchanged value is suppressed.
+     * asynchronously via the callback, so each grant restarts the underlying
+     * callbackFlow rather than re-reading a synchronous value. The outer
+     * [statusFlow] keeps its `distinctUntilChanged`, so an unchanged value is
+     * suppressed.
      */
     private fun cellularLevelFlow(): Flow<Int?> {
         val tm = telephonyManager
-        if (tm == null ||
-            !context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
-        ) {
-            return flowOf(null)
-        }
-        // onStart(Unit) seeds an initial registration; each later refresh restarts it.
-        return SystemPermissionSignals.refreshes
-            .onStart { emit(Unit) }
-            .flatMapLatest { telephonySignalFlow(tm) }
+        if (tm == null || !hasTelephony()) return flowOf(null)
+        return SystemPermissionSignals.rerunOnGrant { telephonySignalFlow(tm) }
     }
 
-    @SuppressLint("MissingPermission") // Permission is checked via hasReadPhoneStatePermission().
     private fun telephonySignalFlow(tm: TelephonyManager): Flow<Int?> =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            legacyTelephonySignalFlow(tm)
+        } else {
+            modernTelephonySignalFlow(tm)
+        }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun modernTelephonySignalFlow(tm: TelephonyManager): Flow<Int?> =
         callbackFlow {
             // Without READ_PHONE_STATE the listener cannot be registered, so emit
             // null and stay idle until a later permission grant re-runs this flow.
@@ -366,35 +350,34 @@ internal class SystemStatusRepository(
                 awaitClose { }
                 return@callbackFlow
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val callback = object : TelephonyCallback(), TelephonyCallback.SignalStrengthsListener {
+            val callback = object : TelephonyCallback(), TelephonyCallback.SignalStrengthsListener {
+                override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
+                    trySend(signalStrength.level.coerceIn(0, MAX_SIGNAL_LEVEL))
+                }
+            }
+            tm.registerTelephonyCallback(context.mainExecutor, callback)
+            awaitClose { tm.unregisterTelephonyCallback(callback) }
+        }
+
+    // Fork (minSdk 29): TelephonyCallback is API 31+, so Android 10-11 listen through the PhoneStateListener it
+    // replaced, built with the executor constructor (API 29) so no Looper is needed on the collecting thread.
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    private fun legacyTelephonySignalFlow(tm: TelephonyManager): Flow<Int?> =
+        callbackFlow {
+            if (!context.hasReadPhoneStatePermission()) {
+                trySend(null)
+                awaitClose { }
+                return@callbackFlow
+            }
+            val listener =
+                object : PhoneStateListener(context.mainExecutor) {
                     override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
                         trySend(signalStrength.level.coerceIn(0, MAX_SIGNAL_LEVEL))
                     }
                 }
-                tm.registerTelephonyCallback(context.mainExecutor, callback)
-                awaitClose { tm.unregisterTelephonyCallback(callback) }
-            } else {
-                @Suppress("DEPRECATION")
-                val listener = object : android.telephony.PhoneStateListener() {
-                    @Deprecated("Deprecated in Java")
-                    override fun onSignalStrengthsChanged(signalStrength: SignalStrength?) {
-                        val level = signalStrength?.level?.coerceIn(0, MAX_SIGNAL_LEVEL)
-                        trySend(level)
-                    }
-                }
-                @Suppress("DEPRECATION")
-                tm.listen(listener, android.telephony.PhoneStateListener.LISTEN_SIGNAL_STRENGTHS)
-                awaitClose {
-                    @Suppress("DEPRECATION")
-                    tm.listen(listener, android.telephony.PhoneStateListener.LISTEN_NONE)
-                }
-            }
+            tm.listen(listener, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS)
+            awaitClose { tm.listen(listener, PhoneStateListener.LISTEN_NONE) }
         }
-            // The pre-API-31 PhoneStateListener binds to the constructing thread's
-            // Looper and throws on a Looper-less Default worker, so the
-            // registration runs on Main (the callback body only calls trySend).
-            .flowOn(Dispatchers.Main)
 
     // Combine the reception flag with the satellite count so the dock renders
     // both from one [SystemStatus] slot. combine emits once both sources have
@@ -432,26 +415,25 @@ internal class SystemStatusRepository(
      * satellite readout reflects the no-fix case. Needs ACCESS_FINE_LOCATION; the
      * map already gates on that grant, and without it this stays 0.
      *
-     * Re-registers on a late permission grant, mirroring [cellularLevelFlow]'s use
-     * of [SystemPermissionSignals.refreshes]: that signal fires when a runtime
-     * permission result lands. A fine-location grant from the in-app dialog leaves
-     * the activity PAUSED (not STOPPED), so a callback skipped at first collection
-     * would otherwise stay unregistered — the count stuck at the one-shot 0 — until
-     * an app restart. Each refresh restarts [gnssSatelliteCallbackFlow], which
-     * re-checks the permission and registers when now granted. onStart(Unit) seeds
-     * the first registration attempt, so the leading 0 the [gpsFlow] combine needs
-     * is preserved on both the granted and denied paths.
+     * Re-registers [gnssSatelliteCallbackFlow] on a late fine-location grant
+     * ([SystemPermissionSignals.rerunOnGrant]); without it the count would stay
+     * at the one-shot 0 until an app restart. The first run comes at once, so the
+     * leading 0 the [gpsFlow] combine needs is preserved on both the granted and
+     * denied paths.
      */
     private fun gnssSatelliteFlow(): Flow<Int> {
         val lm = locationManager ?: return flowOf(0)
-        return SystemPermissionSignals.refreshes
-            .onStart { emit(Unit) }
-            .flatMapLatest { gnssSatelliteCallbackFlow(lm) }
+        return SystemPermissionSignals.rerunOnGrant { gnssSatelliteCallbackFlow(lm) }
     }
 
-    @SuppressLint("MissingPermission") // Gated on hasFineLocationPermission() below.
     private fun gnssSatelliteCallbackFlow(lm: LocationManager): Flow<Int> {
-        if (!context.hasFineLocationPermission()) return flowOf(0)
+        // Inline, not hasFineLocationPermission(): Lint's MissingPermission only
+        // sees a checkSelfPermission in the same function.
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return flowOf(0)
+        }
         return callbackFlow {
             trySend(0)
             val callback = object : GnssStatus.Callback() {
@@ -466,12 +448,13 @@ internal class SystemStatusRepository(
             // Registration refusal is reported via the Boolean, not an exception,
             // so no upstream catch ever sees it — the dock would read "searching"
             // forever despite a working fix. Some head-unit GNSS HALs do refuse.
-            val registered = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                lm.registerGnssStatusCallback(context.mainExecutor, callback)
-            } else {
-                val handler = Handler(Looper.getMainLooper())
-                lm.registerGnssStatusCallback(callback, handler)
-            }
+            // Fork (minSdk 29): the executor overload is API 30+; Android 10 registers with a main-thread Handler.
+            val registered =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    lm.registerGnssStatusCallback(context.mainExecutor, callback)
+                } else {
+                    lm.registerGnssStatusCallback(callback, Handler(Looper.getMainLooper()))
+                }
             if (!registered) {
                 Log.w(TAG, "GnssStatus callback registration refused; satellite count stays 0")
             }
@@ -483,11 +466,10 @@ internal class SystemStatusRepository(
      * Connected-state stream merging two re-read triggers:
      * - [bluetoothBroadcastFlow] fires on BT adapter / connection broadcasts.
      * - [SystemPermissionSignals.refreshes] fires when a runtime permission
-     *   result lands. A `BLUETOOTH_CONNECT` grant from the in-app dialog leaves
-     *   the activity PAUSED (not STOPPED), so without this nudge the indicator
-     *   would stay dimmed until the next BT broadcast. The outer
-     *   [statusFlow] keeps its `distinctUntilChanged`, so an unchanged value is
-     *   suppressed.
+     *   result lands (see [SystemPermissionSignals.rerunOnGrant] for why), so a
+     *   `BLUETOOTH_CONNECT` grant re-reads at once instead of leaving the
+     *   indicator dimmed until the next BT broadcast. The outer [statusFlow]
+     *   keeps its `distinctUntilChanged`, so an unchanged value is suppressed.
      */
     private fun bluetoothFlow(): Flow<BluetoothReading> =
         merge(
@@ -495,83 +477,49 @@ internal class SystemStatusRepository(
             SystemPermissionSignals.refreshes.map { readBluetooth(bluetoothManager?.adapter) },
         )
 
-    private fun bluetoothBroadcastFlow(): Flow<BluetoothReading> =
-        callbackFlow {
-            val adapter: BluetoothAdapter? = bluetoothManager?.adapter
-            trySend(readBluetooth(adapter))
-
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(
-                    c: Context?,
-                    intent: Intent?,
-                ) {
-                    trySend(readBluetooth(adapter))
-                }
-            }
-            val filter = IntentFilter().apply {
-                addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
-                addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
-            }
-            ContextCompat.registerReceiver(
-                context,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-            awaitClose { context.unregisterReceiver(receiver) }
+    // The read ignores the intent, so the first reading is the adapter state
+    // read right after registration.
+    private fun bluetoothBroadcastFlow(): Flow<BluetoothReading> {
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
         }
+        return context.broadcastFlow(filter) { readBluetooth(bluetoothManager?.adapter) }
+    }
 
-    @SuppressLint("MissingPermission") // Permission is checked via hasBluetoothConnectPermission().
     private fun readBluetooth(adapter: BluetoothAdapter?): BluetoothReading {
-        return runCatching {
-            val enabled = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
-            if (!enabled) return@runCatching BluetoothReading(enabled = false, connected = false)
-            // Without BLUETOOTH_CONNECT the connected-device APIs throw, so the precise
-            // pairing state is unknowable; treat an enabled adapter as connected so a
-            // head unit paired to a phone is not under-reported.
-            val connected =
-                if (!context.hasBluetoothConnectPermission()) {
-                    true
-                } else {
-                    val devices = bluetoothManager?.getConnectedDevices(BluetoothProfile.GATT) ?: emptyList()
-                    devices.isNotEmpty() ||
-                        adapter?.getProfileConnectionState(BluetoothProfile.HEADSET) ==
-                        BluetoothAdapter.STATE_CONNECTED ||
-                        adapter?.getProfileConnectionState(BluetoothProfile.A2DP) ==
-                        BluetoothAdapter.STATE_CONNECTED
-                }
-            BluetoothReading(enabled = true, connected = connected)
-        }.getOrDefault(BluetoothReading(enabled = false, connected = false))
+        val enabled = adapter?.isEnabled == true
+        if (!enabled) return BluetoothReading(enabled = false, connected = false)
+        // Without BLUETOOTH_CONNECT the connected-device APIs throw, so the precise
+        // pairing state is unknowable; treat an enabled adapter as connected so a
+        // head unit paired to a phone is not under-reported. The check is inline,
+        // not hasBluetoothConnectPermission(), because Lint's MissingPermission only
+        // sees a checkSelfPermission in the same function.
+        val connected =
+            // Fork: BLUETOOTH_CONNECT only exists from API 31; below it the install-time BLUETOOTH grant applies.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                true
+            } else {
+                val devices = bluetoothManager?.getConnectedDevices(BluetoothProfile.GATT) ?: emptyList()
+                devices.isNotEmpty() ||
+                    adapter.getProfileConnectionState(BluetoothProfile.HEADSET) ==
+                    BluetoothAdapter.STATE_CONNECTED ||
+                    adapter.getProfileConnectionState(BluetoothProfile.A2DP) ==
+                    BluetoothAdapter.STATE_CONNECTED
+            }
+        return BluetoothReading(enabled = true, connected = connected)
     }
 
     private fun batteryFlow(): Flow<BatteryReading> =
-        callbackFlow {
-            val emit: (Intent?) -> Unit = { intent ->
-                if (intent != null) {
-                    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-                    // Null when the reading is unavailable; clamp the valid value here
-                    // so this SSOT is the only place the 0..100 range is enforced.
-                    val percent = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else null
-                    val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
-                    trySend(BatteryReading(percent = percent, charging = plugged != 0))
-                }
-            }
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(
-                    c: Context?,
-                    intent: Intent?,
-                ) = emit(intent)
-            }
-            val sticky = ContextCompat.registerReceiver(
-                context,
-                receiver,
-                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-            emit(sticky)
-            awaitClose { context.unregisterReceiver(receiver) }
-        }
+        context.broadcastFlow(IntentFilter(Intent.ACTION_BATTERY_CHANGED)) { it?.toBatteryReading() }
+
+    private fun Intent.toBatteryReading(): BatteryReading {
+        val plugged = getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        return BatteryReading(percent = batteryPercentOrNull(), charging = plugged != 0)
+    }
 
     private data class BatteryReading(
         val percent: Int?,
@@ -581,7 +529,11 @@ internal class SystemStatusRepository(
     private data class WifiReading(
         val connected: Boolean,
         val level: Int,
-    )
+    ) {
+        companion object {
+            val Disconnected = WifiReading(connected = false, level = 0)
+        }
+    }
 
     // [enabled] = adapter powered on (lights the dock icon); [connected] = a
     // device is actively connected (selects the connected glyph). They diverge when

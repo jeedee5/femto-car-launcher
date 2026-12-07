@@ -16,12 +16,11 @@ import io.github.seijikohara.femto.data.location.TripAutoResetSetting
 import io.github.seijikohara.femto.ui.settings.SettingsAction
 import io.github.seijikohara.femto.ui.settings.SettingsUiState
 import io.github.seijikohara.femto.ui.settings.TrackExportState
-
-private const val LOCATION_INTERVAL_STEP_MS = 250L
-private const val MIN_LOCATION_INTERVAL_STEPS = 1
-private const val MAX_LOCATION_INTERVAL_STEPS = 8
-private const val MIN_LOCATION_MIN_DISTANCE = 0
-private const val MAX_LOCATION_MIN_DISTANCE = 25
+import io.github.seijikohara.femto.ui.settings.components.SettingRanges.LOCATION_INTERVAL_STEP_MS
+import io.github.seijikohara.femto.ui.settings.components.SettingRanges.MAX_LOCATION_INTERVAL_STEPS
+import io.github.seijikohara.femto.ui.settings.components.SettingRanges.MAX_LOCATION_MIN_DISTANCE
+import io.github.seijikohara.femto.ui.settings.components.SettingRanges.MIN_LOCATION_INTERVAL_STEPS
+import io.github.seijikohara.femto.ui.settings.components.SettingRanges.MIN_LOCATION_MIN_DISTANCE
 
 // The GPX community MIME type (unregistered with IANA, but what the GPX
 // recorder genre shares files as); the suggested name carries the extension
@@ -56,7 +55,7 @@ internal fun LocationSection(
                         LocationQualitySetting.LOW_POWER to
                             stringResource(R.string.settings_location_quality_low),
                     ),
-                selected = uiState.locationQuality,
+                selected = uiState.location.quality,
                 onSelect = { onAction(SettingsAction.SetLocationQuality(it)) },
                 shapes = shapes,
             )
@@ -67,8 +66,8 @@ internal fun LocationSection(
             SliderRow(
                 title = stringResource(R.string.settings_group_location_interval),
                 valueLabel =
-                    stringResource(R.string.settings_location_interval_value, uiState.locationIntervalMillis),
-                value = (uiState.locationIntervalMillis / LOCATION_INTERVAL_STEP_MS).toInt(),
+                    stringResource(R.string.settings_location_interval_value, uiState.location.intervalMillis),
+                value = (uiState.location.intervalMillis / LOCATION_INTERVAL_STEP_MS).toInt(),
                 range = MIN_LOCATION_INTERVAL_STEPS..MAX_LOCATION_INTERVAL_STEPS,
                 onValueChange = { onAction(SettingsAction.SetLocationIntervalMillis(it * LOCATION_INTERVAL_STEP_MS)) },
                 shapes = shapes,
@@ -79,8 +78,11 @@ internal fun LocationSection(
             SliderRow(
                 title = stringResource(R.string.settings_group_location_min_distance),
                 valueLabel =
-                    stringResource(R.string.settings_location_min_distance_value, uiState.locationMinDistanceMeters),
-                value = uiState.locationMinDistanceMeters,
+                    stringResource(
+                        R.string.settings_location_min_distance_value,
+                        uiState.location.minUpdateDistanceMeters,
+                    ),
+                value = uiState.location.minUpdateDistanceMeters,
                 range = MIN_LOCATION_MIN_DISTANCE..MAX_LOCATION_MIN_DISTANCE,
                 onValueChange = { onAction(SettingsAction.SetLocationMinDistance(it)) },
                 shapes = shapes,
@@ -90,7 +92,7 @@ internal fun LocationSection(
         item { shapes ->
             SwitchRow(
                 title = stringResource(R.string.settings_group_background_ranging),
-                checked = uiState.backgroundRangingEnabled,
+                checked = uiState.location.backgroundRangingEnabled,
                 onCheckedChange = { onAction(SettingsAction.SetBackgroundRanging(it)) },
                 shapes = shapes,
                 summary = stringResource(R.string.settings_background_ranging_desc),
@@ -110,7 +112,7 @@ internal fun LocationSection(
                         TripAutoResetSetting.HOURS_4 to stringResource(R.string.settings_trip_auto_reset_4h),
                         TripAutoResetSetting.HOURS_12 to stringResource(R.string.settings_trip_auto_reset_12h),
                     ),
-                selected = uiState.tripAutoReset,
+                selected = uiState.location.tripAutoReset,
                 onSelect = { onAction(SettingsAction.SetTripAutoReset(it)) },
                 shapes = shapes,
             )
@@ -118,7 +120,7 @@ internal fun LocationSection(
         item { shapes ->
             SwitchRow(
                 title = stringResource(R.string.settings_group_track_recording),
-                checked = uiState.trackRecordingEnabled,
+                checked = uiState.location.trackRecordingEnabled,
                 onCheckedChange = { onAction(SettingsAction.SetTrackRecording(it)) },
                 shapes = shapes,
                 summary = stringResource(R.string.settings_track_recording_desc),
@@ -134,7 +136,7 @@ internal fun LocationSection(
                         TrackRetentionSetting.DAYS_365 to stringResource(R.string.settings_track_retention_365),
                         TrackRetentionSetting.UNLIMITED to stringResource(R.string.settings_track_retention_unlimited),
                     ),
-                selected = uiState.trackRetention,
+                selected = uiState.location.trackRetention,
                 onSelect = { onAction(SettingsAction.SetTrackRetention(it)) },
                 shapes = shapes,
             )

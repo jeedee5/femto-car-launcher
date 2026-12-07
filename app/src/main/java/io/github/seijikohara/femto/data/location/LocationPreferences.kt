@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.seijikohara.femto.data.common.catchIoAsDefaults
 import io.github.seijikohara.femto.data.common.editOrLog
+import io.github.seijikohara.femto.data.common.resetOnCorruption
 import io.github.seijikohara.femto.data.common.toEnumOr
 import io.github.seijikohara.femto.data.display.DisplayPreferences
 import kotlinx.coroutines.flow.Flow
@@ -162,7 +163,16 @@ internal interface LocationSettingsStore {
     suspend fun resetToDefaults()
 }
 
-private val Context.locationDataStore: DataStore<Preferences> by preferencesDataStore(name = "location_preferences")
+/**
+ * The DataStore file name. `data_extraction_rules.xml` excludes
+ * `datastore/<name>.preferences_pb`, so a rename must move those rules too.
+ */
+internal const val LOCATION_STORE_NAME = "location_preferences"
+
+private val Context.locationDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = LOCATION_STORE_NAME,
+    corruptionHandler = resetOnCorruption(TAG),
+)
 
 /** DataStore-backed accessor for [LocationSettings]. Modelled on [DisplayPreferences]. */
 internal class LocationPreferences(
@@ -173,15 +183,16 @@ internal class LocationPreferences(
             .catchIoAsDefaults(TAG)
             .map { prefs ->
                 LocationSettings(
-                    quality = prefs[QUALITY_KEY].toEnumOr(LocationQualitySetting.HIGH_ACCURACY),
-                    intervalMillis = prefs[INTERVAL_KEY] ?: DEFAULT_LOCATION_INTERVAL_MS,
-                    minUpdateDistanceMeters = prefs[MIN_DISTANCE_KEY] ?: DEFAULT_LOCATION_MIN_DISTANCE_M,
+                    quality = prefs[QUALITY_KEY].toEnumOr(LocationSettings.Default.quality),
+                    intervalMillis = prefs[INTERVAL_KEY] ?: LocationSettings.Default.intervalMillis,
+                    minUpdateDistanceMeters =
+                        prefs[MIN_DISTANCE_KEY] ?: LocationSettings.Default.minUpdateDistanceMeters,
                     backgroundRangingEnabled =
-                        prefs[BACKGROUND_RANGING_KEY] ?: DEFAULT_BACKGROUND_RANGING_ENABLED,
-                    tripAutoReset = prefs[TRIP_AUTO_RESET_KEY].toEnumOr(TripAutoResetSetting.Default),
+                        prefs[BACKGROUND_RANGING_KEY] ?: LocationSettings.Default.backgroundRangingEnabled,
+                    tripAutoReset = prefs[TRIP_AUTO_RESET_KEY].toEnumOr(LocationSettings.Default.tripAutoReset),
                     trackRecordingEnabled =
-                        prefs[TRACK_RECORDING_KEY] ?: DEFAULT_TRACK_RECORDING_ENABLED,
-                    trackRetention = prefs[TRACK_RETENTION_KEY].toEnumOr(TrackRetentionSetting.Default),
+                        prefs[TRACK_RECORDING_KEY] ?: LocationSettings.Default.trackRecordingEnabled,
+                    trackRetention = prefs[TRACK_RETENTION_KEY].toEnumOr(LocationSettings.Default.trackRetention),
                 )
             }
 
@@ -213,9 +224,8 @@ internal class LocationPreferences(
         context.locationDataStore.editOrLog(TAG) { it[TRACK_RETENTION_KEY] = value.name }
     }
 
-    // Clearing every key makes the read path fall back to its per-field defaults,
-    // which are kept identical to LocationSettings.Default — so a reset restores
-    // the defaults without duplicating the default literals here.
+    // Clearing every key makes the read path fall back to LocationSettings.Default
+    // for every field, so a reset restores the defaults without restating them here.
     override suspend fun resetToDefaults() {
         context.locationDataStore.editOrLog(TAG) { it.clear() }
     }

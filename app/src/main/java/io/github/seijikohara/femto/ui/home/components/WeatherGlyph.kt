@@ -20,6 +20,7 @@ import io.github.seijikohara.femto.data.weather.WeatherCode
 import io.github.seijikohara.femto.ui.theme.WeatherGlyphColors
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 // Shared weather-glyph mapping used by both the compact WeatherCard and the
 // WeatherPanel: WeatherCode (+ daylight) -> icon / accent tint / condition
@@ -44,7 +45,6 @@ internal fun glyphIconFor(
         WeatherCode.FREEZING_RAIN -> Lucide.CloudHail
 
         WeatherCode.SNOW,
-        WeatherCode.SNOW_GRAINS,
         WeatherCode.SNOW_SHOWERS,
         -> Lucide.CloudSnow
 
@@ -80,7 +80,6 @@ internal fun glyphTintFor(
         // not that it arrives as rain.
         WeatherCode.FREEZING_RAIN,
         WeatherCode.SNOW,
-        WeatherCode.SNOW_GRAINS,
         WeatherCode.SNOW_SHOWERS,
         -> glyphs.snow
 
@@ -95,6 +94,29 @@ internal fun glyphTintFor(
         -> glyphs.cloud
     }
 
+// Whether the code reports falling snow, which the nowcast words as snow rather
+// than rain. Freezing rain stays rain there, although it shares the icy tint.
+// Exhaustive, like the glyph and tint mappings: a new code must take a side.
+internal val WeatherCode.isSnowfall: Boolean
+    get() =
+        when (this) {
+            WeatherCode.SNOW,
+            WeatherCode.SNOW_SHOWERS,
+            -> true
+
+            WeatherCode.CLEAR,
+            WeatherCode.PARTLY_CLOUDY,
+            WeatherCode.CLOUDY,
+            WeatherCode.FOG,
+            WeatherCode.DRIZZLE,
+            WeatherCode.RAIN,
+            WeatherCode.FREEZING_RAIN,
+            WeatherCode.RAIN_SHOWERS,
+            WeatherCode.THUNDERSTORM,
+            WeatherCode.UNKNOWN,
+            -> false
+        }
+
 @StringRes
 internal fun labelResFor(code: WeatherCode): Int =
     when (code) {
@@ -106,7 +128,6 @@ internal fun labelResFor(code: WeatherCode): Int =
         WeatherCode.RAIN -> R.string.weather_cond_rain
         WeatherCode.FREEZING_RAIN -> R.string.weather_cond_freezing_rain
         WeatherCode.SNOW -> R.string.weather_cond_snow
-        WeatherCode.SNOW_GRAINS -> R.string.weather_cond_snow_grains
         WeatherCode.RAIN_SHOWERS -> R.string.weather_cond_rain_showers
         WeatherCode.SNOW_SHOWERS -> R.string.weather_cond_snow_showers
         WeatherCode.THUNDERSTORM -> R.string.weather_cond_thunderstorm
@@ -134,12 +155,11 @@ internal fun isDaylight(
 // Forecast hour label in the same notation family as the clock and the
 // calendar ("12:00" / "12 PM" via the locale's meridiem word), so the
 // 12/24-hour setting is visibly honoured.
-// internal (not file-private): WeatherCard.kt's asOfTimeLabel reuses this for
-// its 24h "as of" caption instead of keeping a duplicate formatter.
-internal val ForecastHourFormatter24: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-private val ForecastHourFormatter12: DateTimeFormatter = DateTimeFormatter.ofPattern("h a")
+private val ForecastHourFormatter24: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val ForecastHourFormatter12 = MeridiemFormatter("h a")
 
 internal fun forecastHourLabel(
     time: LocalTime,
     is24Hour: Boolean,
-): String = time.format(if (is24Hour) ForecastHourFormatter24 else ForecastHourFormatter12)
+    locale: Locale,
+): String = time.format(if (is24Hour) ForecastHourFormatter24 else ForecastHourFormatter12.forLocale(locale))

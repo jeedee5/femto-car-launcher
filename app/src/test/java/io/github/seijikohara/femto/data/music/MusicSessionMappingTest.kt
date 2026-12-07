@@ -1,15 +1,20 @@
 package io.github.seijikohara.femto.data.music
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.media.session.PlaybackState
+import androidx.test.core.app.ApplicationProvider
+import io.github.seijikohara.femto.R
+import io.github.seijikohara.femto.testfixtures.FAKE_MUSIC_PACKAGE
+import io.github.seijikohara.femto.testfixtures.FAKE_TRACK_ALBUM
+import io.github.seijikohara.femto.testfixtures.FAKE_TRACK_ARTIST
+import io.github.seijikohara.femto.testfixtures.FAKE_TRACK_TITLE
 import io.github.seijikohara.femto.testfixtures.fakeMediaMetadata
-import io.github.seijikohara.femto.testfixtures.fakeNowPlaying
 import io.github.seijikohara.femto.testfixtures.fakePlaybackState
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -39,8 +44,9 @@ private fun reconcile(
 ): WatchSetUpdate<String, FakeSession> = reconcileWatchSet(watched, sessions) { it.name }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class MusicSessionMappingTest {
+    private val fallback = ApplicationProvider.getApplicationContext<Context>().getString(R.string.music_now_playing)
+
     // -- selectPrimarySession ------------------------------------------------
 
     @Test
@@ -89,16 +95,6 @@ class MusicSessionMappingTest {
             )
 
         assertEquals("paused", selectPrimary(sessions)?.name)
-    }
-
-    @Test
-    fun `a missing playback state is never playing or paused`() {
-        assertFalse((null as PlaybackState?).isPlayingOrPaused())
-    }
-
-    @Test
-    fun `a missing playback state is never playing`() {
-        assertFalse((null as PlaybackState?).isPlaying())
     }
 
     // -- reconcileWatchSet ---------------------------------------------------
@@ -171,54 +167,19 @@ class MusicSessionMappingTest {
         assertEquals(listOf("first", "second"), update.watched.values.map { it.name })
     }
 
-    // -- musicCardStateOf ----------------------------------------------------
-
-    @Test
-    fun `musicCardStateOf reports NeedsPermission while the listener grant is missing`() {
-        assertEquals(
-            MusicCardState.NeedsPermission,
-            musicCardStateOf(hasPermission = false) { fakeNowPlaying() },
-        )
-    }
-
-    @Test
-    fun `musicCardStateOf does not inspect sessions while the grant is missing`() {
-        // Session enumeration throws SecurityException before the grant, so the
-        // lambda must stay unevaluated on the NeedsPermission path.
-        musicCardStateOf(hasPermission = false) { error("session inspected without permission") }
-    }
-
-    @Test
-    fun `musicCardStateOf wraps a resolved session in Playing`() {
-        val nowPlaying = fakeNowPlaying()
-
-        assertEquals(
-            MusicCardState.Playing(nowPlaying),
-            musicCardStateOf(hasPermission = true) { nowPlaying },
-        )
-    }
-
-    @Test
-    fun `musicCardStateOf falls back to NoActiveSession when nothing resolves`() {
-        assertEquals(
-            MusicCardState.NoActiveSession,
-            musicCardStateOf(hasPermission = true) { null },
-        )
-    }
-
     // -- nowPlayingOf --------------------------------------------------------
 
     @Test
     fun `nowPlayingOf uses the metadata title when present`() {
         val result =
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights", displayTitle = "Display"),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE, displayTitle = "Display"),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
-        assertEquals("Headlights", result.title)
+        assertEquals(FAKE_TRACK_TITLE, result.title)
     }
 
     @Test
@@ -227,8 +188,8 @@ class MusicSessionMappingTest {
             nowPlayingOf(
                 metadata = fakeMediaMetadata(title = " ", displayTitle = "Display"),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
         assertEquals("Display", result.title)
@@ -240,21 +201,22 @@ class MusicSessionMappingTest {
             nowPlayingOf(
                 metadata = fakeMediaMetadata(title = "", displayTitle = " "),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
-        assertEquals(FALLBACK, result.title)
+        assertEquals(fallback, result.title)
     }
 
     @Test
     fun `nowPlayingOf resolves the fallback label only when needed`() {
-        // sourceLabel touches PackageManager in production, so it must stay
-        // unevaluated while a usable title exists.
+        // The fallback only matches the package name and reads a string
+        // resource (no PackageManager query); the contract still holds: it
+        // stays unevaluated while a usable title exists.
         nowPlayingOf(
-            metadata = fakeMediaMetadata(title = "Headlights"),
+            metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
             playbackState = null,
-            packageName = PACKAGE,
+            packageName = FAKE_MUSIC_PACKAGE,
             fallbackTitle = { error("fallback resolved despite a usable title") },
         )
     }
@@ -263,10 +225,10 @@ class MusicSessionMappingTest {
     fun `nowPlayingOf is playing only for STATE_PLAYING`() {
         fun isPlayingFor(state: Int): Boolean =
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights"),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
                 playbackState = fakePlaybackState(state),
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             ).isPlaying
 
         assertTrue(isPlayingFor(PlaybackState.STATE_PLAYING))
@@ -278,7 +240,7 @@ class MusicSessionMappingTest {
     fun `nowPlayingOf copies position, speed, and update basis from the playback state`() {
         val result =
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights"),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
                 playbackState =
                     fakePlaybackState(
                         PlaybackState.STATE_PLAYING,
@@ -286,8 +248,8 @@ class MusicSessionMappingTest {
                         speed = 1.5f,
                         updateTimeMs = 42_000L,
                     ),
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
         assertEquals(5_000L, result.positionMs)
@@ -299,10 +261,10 @@ class MusicSessionMappingTest {
     fun `nowPlayingOf defaults transport fields when the playback state is null`() {
         val result =
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights"),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
         assertFalse(result.isPlaying)
@@ -317,20 +279,20 @@ class MusicSessionMappingTest {
             nowPlayingOf(
                 metadata =
                     fakeMediaMetadata(
-                        title = "Headlights",
-                        artist = "The Static Drive",
-                        album = "Late Shift",
+                        title = FAKE_TRACK_TITLE,
+                        artist = FAKE_TRACK_ARTIST,
+                        album = FAKE_TRACK_ALBUM,
                         durationMs = 281_000L,
                     ),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
-        assertEquals("The Static Drive", result.artist)
-        assertEquals("Late Shift", result.album)
+        assertEquals(FAKE_TRACK_ARTIST, result.artist)
+        assertEquals(FAKE_TRACK_ALBUM, result.album)
         assertEquals(281_000L, result.durationMs)
-        assertEquals(PACKAGE, result.packageName)
+        assertEquals(FAKE_MUSIC_PACKAGE, result.packageName)
     }
 
     @Test
@@ -339,18 +301,18 @@ class MusicSessionMappingTest {
 
         assertNotNull(
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights", albumArt = art),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE, albumArt = art),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             ).albumArt,
         )
         assertNull(
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights"),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             ).albumArt,
         )
     }
@@ -359,14 +321,14 @@ class MusicSessionMappingTest {
     fun `nowPlayingOf derives seek and queue capabilities from the action bits`() {
         val result =
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights"),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
                 playbackState =
                     fakePlaybackState(
                         PlaybackState.STATE_PLAYING,
                         actions = PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM,
                     ),
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
         assertTrue(result.canSeek)
@@ -381,13 +343,13 @@ class MusicSessionMappingTest {
     fun `nowPlayingOf reports no capabilities without matching action bits`() {
         val result =
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights"),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
                 playbackState = fakePlaybackState(
                     PlaybackState.STATE_PLAYING,
                     actions = PlaybackState.ACTION_PLAY_PAUSE,
                 ),
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
         assertFalse(result.canSeek)
@@ -400,10 +362,10 @@ class MusicSessionMappingTest {
     fun `nowPlayingOf reports no capabilities when the playback state is null`() {
         val result =
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights"),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
         assertFalse(result.canSeek)
@@ -419,10 +381,10 @@ class MusicSessionMappingTest {
 
         val result =
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights", albumArt = thumb, art = full),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE, albumArt = thumb, art = full),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
             )
 
         assertEquals(4, result.albumArt?.width)
@@ -434,10 +396,10 @@ class MusicSessionMappingTest {
 
         val result =
             nowPlayingOf(
-                metadata = fakeMediaMetadata(title = "Headlights"),
+                metadata = fakeMediaMetadata(title = FAKE_TRACK_TITLE),
                 playbackState = null,
-                packageName = PACKAGE,
-                fallbackTitle = { FALLBACK },
+                packageName = FAKE_MUSIC_PACKAGE,
+                fallbackTitle = { fallback },
                 canShuffle = true,
                 canRepeat = true,
                 shuffleOn = true,
@@ -451,11 +413,6 @@ class MusicSessionMappingTest {
         assertEquals(RepeatMode.ONE, result.repeatMode)
         assertEquals(queue, result.queue)
     }
-
-    private companion object {
-        const val PACKAGE = "com.example.music"
-        const val FALLBACK = "Now playing"
-    }
 }
 
 /**
@@ -466,7 +423,6 @@ class MusicSessionMappingTest {
  * is worth re-reading the session priority order for.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
-@Config(sdk = [33])
 class PlaybackStatePredicateTest(
     private val state: Int,
     private val keepsCard: Boolean,

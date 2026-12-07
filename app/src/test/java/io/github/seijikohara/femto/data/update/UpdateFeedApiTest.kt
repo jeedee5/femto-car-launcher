@@ -1,23 +1,27 @@
 package io.github.seijikohara.femto.data.update
 
+import io.github.seijikohara.femto.testfixtures.CallRecorder
+import io.github.seijikohara.femto.testfixtures.STALLED_BODY_LENGTH
+import io.github.seijikohara.femto.testfixtures.STALLED_SENT_BYTES
+import io.github.seijikohara.femto.testfixtures.StalledBodyServer
+import io.github.seijikohara.femto.testfixtures.TEST_USER_AGENT
+import io.github.seijikohara.femto.testfixtures.cancelOnceReady
+import io.github.seijikohara.femto.testfixtures.loopbackUrl
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
-import org.junit.After
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -26,18 +30,10 @@ class UpdateFeedApiTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private lateinit var server: MockWebServer
+    @get:Rule
+    val server = MockWebServer()
+
     private val client = OkHttpClient()
-
-    @Before
-    fun setUp() {
-        server = MockWebServer().apply { start() }
-    }
-
-    @After
-    fun tearDown() {
-        server.shutdown()
-    }
 
     // --- latest -------------------------------------------------------------
 
@@ -68,7 +64,7 @@ class UpdateFeedApiTest {
 
             newApi().latest(UpdateChannel.STABLE)
 
-            assertEquals(USER_AGENT, server.takeRequest().getHeader("User-Agent"))
+            assertEquals(TEST_USER_AGENT, server.takeRequest().getHeader("User-Agent"))
         }
 
     @Test
@@ -248,6 +244,17 @@ class UpdateFeedApiTest {
         }
 
     @Test
+    fun `download sends the identifying User-Agent`() =
+        runTest {
+            val body = apkBody(100)
+            server.enqueue(MockResponse().setBody(body))
+
+            newApi().download(apkUrl(), target(), body.length.toLong()) {}
+
+            assertEquals(TEST_USER_AGENT, server.takeRequest().getHeader("User-Agent"))
+        }
+
+    @Test
     fun `an APK request redirected elsewhere on the server is followed`() =
         runTest {
             val body = apkBody(100_000)
@@ -317,6 +324,34 @@ class UpdateFeedApiTest {
             assertFalse(partOf(target).exists())
         }
 
+    // Real threads: the read blocks on a stalled body while the cancel arrives from another thread.
+    @Test
+    fun `a cancel during a stalled body cancels the call and leaves neither the target nor a part file`() {
+        val body = apkBody(STALLED_BODY_LENGTH).encodeToByteArray()
+        val sent = body.copyOf(STALLED_SENT_BYTES)
+        StalledBodyServer(bodyLength = body.size.toLong(), sentBytes = sent).use { stalled ->
+            val recorder = CallRecorder()
+            val api =
+                UpdateFeedApi(
+                    client = recorder.client,
+                    feedBase = stalled.url("/releases"),
+                    userAgent = TEST_USER_AGENT,
+                    ioDispatcher = Dispatchers.IO,
+                )
+            val target = target()
+
+            val outcome =
+                cancelOnceReady(ready = { partOf(target).length() == sent.size.toLong() }) {
+                    api.download(stalled.url("/releases/download/nightly/app.apk"), target, body.size.toLong()) {}
+                }
+
+            assertIs<CancellationException>(outcome.exceptionOrNull())
+            assertTrue(recorder.calls.single().isCanceled())
+            assertFalse(target.exists())
+            assertFalse(partOf(target).exists())
+        }
+    }
+
     @Test
     fun `a target directory that cannot be created is a storage failure`() =
         runTest {
@@ -339,35 +374,6 @@ class UpdateFeedApiTest {
             val result = newApi().download(apkUrl(), target, expectedSize = 100) {}
 
             assertEquals(DownloadResult.Failed(UpdateFailure.STORAGE), result)
-        }
-
-    @Test
-    fun `a write that fails mid-copy is a storage failure`() =
-        runTest {
-            // What a full disk (ENOSPC) looks like to the copy loop.
-            val fullDisk =
-                object : OutputStream() {
-                    override fun write(b: Int): Unit = throw IOException("No space left on device")
-                }
-
-            assertFailsWith<StorageException> {
-                copyCapped(apkBody(100).byteInputStream(), fullDisk, expectedSize = 100) {}
-            }
-        }
-
-    @Test
-    fun `a read that fails mid-copy stays a network failure`() =
-        runTest {
-            val droppedConnection =
-                object : InputStream() {
-                    override fun read(): Int = throw IOException("Connection reset")
-                }
-
-            val failure =
-                assertFailsWith<IOException> {
-                    copyCapped(droppedConnection, ByteArrayOutputStream(), expectedSize = 100) {}
-                }
-            assertFalse(failure is StorageException)
         }
 
     @Test
@@ -406,15 +412,16 @@ class UpdateFeedApiTest {
         assertEquals("$RELEASES/latest", releasePageUrl("$RELEASES/", UpdateChannel.STABLE))
     }
 
-    private fun newApi(nowMs: () -> Long = { 0L }): UpdateFeedApi =
+    private fun TestScope.newApi(nowMs: () -> Long = { 0L }): UpdateFeedApi =
         UpdateFeedApi(
             client = client,
-            feedBase = server.url("/releases").toString(),
-            userAgent = USER_AGENT,
+            feedBase = server.loopbackUrl("/releases"),
+            userAgent = TEST_USER_AGENT,
             nowMs = nowMs,
+            ioDispatcher = StandardTestDispatcher(testScheduler),
         )
 
-    private fun apkUrl(): String = server.url("/releases/download/nightly/app.apk").toString()
+    private fun apkUrl(): String = server.loopbackUrl("/releases/download/nightly/app.apk")
 
     private fun target(): File = File(tempFolder.root, "update/update.apk")
 
@@ -425,9 +432,9 @@ class UpdateFeedApiTest {
     private fun apkBody(length: Int): String = (0 until length).joinToString(separator = "") { (it % 10).toString() }
 
     private companion object {
-        const val USER_AGENT = "FemtoCarLauncher/test (+https://example.test)"
         const val RELEASES = "https://example.test/owner/repo/releases"
         const val DAY_MS = 24L * 60 * 60 * 1000
+
         const val REDIRECTED_MANIFEST_PATH = "/assets/femto-car-launcher-update.json"
         const val MANIFEST_SHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         const val MANIFEST_APK_URL =

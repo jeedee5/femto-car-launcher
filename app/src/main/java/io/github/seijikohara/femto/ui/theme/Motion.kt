@@ -137,6 +137,38 @@ internal object Motion {
     }
 
     /**
+     * Show [content] while [value] is non-null, through [Presence], and pass it the value to draw: the live value while
+     * it shows, and while it leaves the last non-null one ([rememberLastNonNull]), so an element whose state empties in
+     * the frame its exit starts never draws empty on its way out. The form for every dashboard element drawn from a
+     * value; an element whose content must follow a live value through its exit (a maximize panel) pairs
+     * [rememberLastNonNull] with [Presence] itself.
+     *
+     * [placement] gives the animated node the element's own bounds from the kept value, after [modifier]; its
+     * `leaving` is true from the frame [value] empties, for a part that must change as the element goes (a report to
+     * the route overview that a leaving element must not make). [Presence] is composed from the first composition on,
+     * before [value] has ever been non-null too: composed only once a value exists, it would start visible, which
+     * [Presence] shows without an enter, and the element would appear at once instead of fading in.
+     */
+    @Composable
+    fun <T : Any> PresenceOf(
+        value: T?,
+        modifier: Modifier = Modifier,
+        placement: (kept: T, leaving: Boolean) -> Modifier = { _, _ -> Modifier },
+        tier: MotionTier = Motion.tier(MaterialTheme.motionScheme),
+        fadeOnly: Boolean = false,
+        content: @Composable AnimatedVisibilityScope.(kept: T) -> Unit,
+    ) = rememberLastNonNull(value).let { kept ->
+        Presence(
+            visible = value != null,
+            modifier = modifier.then(kept?.let { placement(it, value == null) } ?: Modifier),
+            tier = tier,
+            fadeOnly = fadeOnly,
+        ) {
+            kept?.let { content(it) }
+        }
+    }
+
+    /**
      * Return [value], or while it is null the last non-null value it had, and null until it has had one: what an
      * element that [Presence] fades out draws, as its state empties in the same frame its exit starts. The value is
      * kept during composition rather than in an effect, so the frame that changes [value] already returns the new one.
@@ -172,7 +204,8 @@ internal object Motion {
      * forgetting) the tier-aware spec. It dissolves through [CrossDissolve]
      * rather than the stock `Crossfade`, whose two-layer alpha dips combined
      * coverage mid-transition and let the live map bleed through the glass as
-     * a visible flick.
+     * a visible flick. [tier] defaults to the user's setting as the theme
+     * carries it, as [Presence]'s does.
      *
      * [contentKey] dissolves on a key derived from [targetState] rather than on the state itself, for content whose
      * kind should dissolve while its data changes in place (a card between its empty and its playing state, the
@@ -188,9 +221,9 @@ internal object Motion {
     @Composable
     fun <T> ContentCrossfade(
         targetState: T,
-        tier: MotionTier,
         label: String,
         modifier: Modifier = Modifier,
+        tier: MotionTier = Motion.tier(MaterialTheme.motionScheme),
         contentAlignment: Alignment = Alignment.TopStart,
         contentKey: (T) -> Any? = { it },
         content: @Composable (T) -> Unit,

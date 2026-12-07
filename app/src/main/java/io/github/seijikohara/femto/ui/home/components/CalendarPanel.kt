@@ -2,45 +2,45 @@ package io.github.seijikohara.femto.ui.home.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.ExternalLink
+import com.composables.icons.lucide.Lucide
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
 import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.calendar.CalendarSnapshot
 import io.github.seijikohara.femto.data.calendar.DayCell
 import io.github.seijikohara.femto.data.calendar.EventItem
-import io.github.seijikohara.femto.data.display.MotionTier
+import io.github.seijikohara.femto.ui.common.FemtoHorizontalDivider
+import io.github.seijikohara.femto.ui.common.GlassConfig
+import io.github.seijikohara.femto.ui.common.MaximizePanel
+import io.github.seijikohara.femto.ui.common.PanelIconButton
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
-import io.github.seijikohara.femto.ui.theme.FitText
 import io.github.seijikohara.femto.ui.theme.Motion
 import io.github.seijikohara.femto.ui.theme.PreviewLightDark
 import io.github.seijikohara.femto.ui.theme.PreviewTextStress
 import io.github.seijikohara.femto.ui.theme.calendarWeekday
 import io.github.seijikohara.femto.ui.theme.cardMeta
 import io.github.seijikohara.femto.ui.theme.eyebrow
-import io.github.seijikohara.femto.ui.theme.sectionLabel
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 /**
  * Full-screen calendar panel: a multi-day agenda over the live map.
@@ -73,14 +73,18 @@ internal fun CalendarPanel(
     onOpenExternal: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    motionTier: MotionTier = MotionTier.STANDARD,
     hazeState: HazeState = rememberHazeState(),
     glassConfig: GlassConfig = GlassConfig(),
 ) = MaximizePanel(
     title = stringResource(R.string.calendar_title),
     onClose = onClose,
-    onOpenExternal = onOpenExternal,
-    openExternalLabel = stringResource(R.string.calendar_open_app),
+    actions = {
+        PanelIconButton(
+            icon = Lucide.ExternalLink,
+            description = stringResource(R.string.calendar_open_app),
+            onClick = onOpenExternal,
+        )
+    },
     modifier = modifier,
     hazeState = hazeState,
     glassConfig = glassConfig,
@@ -106,7 +110,6 @@ internal fun CalendarPanel(
                 today = snapshot.today,
                 is24Hour = is24Hour,
                 showColorBars = snapshot.multipleCalendarsVisible,
-                motionTier = motionTier,
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {
@@ -120,7 +123,6 @@ internal fun CalendarPanel(
                     today = snapshot.today,
                     is24Hour = is24Hour,
                     showColorBars = snapshot.multipleCalendarsVisible,
-                    motionTier = motionTier,
                     modifier = Modifier.weight(1f),
                 )
                 AgendaColumn(
@@ -128,7 +130,6 @@ internal fun CalendarPanel(
                     today = snapshot.today,
                     is24Hour = is24Hour,
                     showColorBars = snapshot.multipleCalendarsVisible,
-                    motionTier = motionTier,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -143,7 +144,7 @@ internal fun CalendarPanel(
 // left until its running weight (event count as a cheap proxy for row height)
 // passes half the total, so a run of busy early days does not tower over a
 // light right column. At least one day always goes right.
-private fun List<DayCell>.splitAgendaColumns(): Pair<List<DayCell>, List<DayCell>> {
+internal fun List<DayCell>.splitAgendaColumns(): Pair<List<DayCell>, List<DayCell>> {
     val total = sumOf { it.events.size.coerceAtLeast(1) }
     val left = mutableListOf<DayCell>()
     val right = mutableListOf<DayCell>()
@@ -168,7 +169,6 @@ private fun AgendaColumn(
     today: LocalDate,
     is24Hour: Boolean,
     showColorBars: Boolean,
-    motionTier: MotionTier,
     modifier: Modifier = Modifier,
 ) = Column(
     modifier = modifier,
@@ -181,7 +181,6 @@ private fun AgendaColumn(
             isFirst = index == 0,
             is24Hour = is24Hour,
             showColorBars = showColorBars,
-            motionTier = motionTier,
         )
     }
 }
@@ -197,7 +196,6 @@ private fun AgendaDay(
     isFirst: Boolean,
     is24Hour: Boolean,
     showColorBars: Boolean,
-    motionTier: MotionTier,
     modifier: Modifier = Modifier,
 ) = Motion.ContentCrossfade(
     // A day's block dissolves when its events change on a refresh (DayCell
@@ -205,7 +203,6 @@ private fun AgendaDay(
     // stays consistent across the swap; isToday derives from the faded day so the
     // outgoing frame stays internally consistent.
     targetState = day,
-    tier = motionTier,
     label = "agendaDay",
     modifier = modifier,
 ) { current ->
@@ -215,7 +212,7 @@ private fun AgendaDay(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (!isFirst) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = FemtoDimens.DividerAlpha))
+            FemtoHorizontalDivider()
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -223,20 +220,11 @@ private fun AgendaDay(
             verticalAlignment = Alignment.Top,
         ) {
             val accent = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            val weekdayColor =
-                if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             Column(
                 modifier = Modifier.width(44.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                FitText(
-                    // The full locale short form; FitText shrinks the rare longer
-                    // form instead of truncating it to three letters.
-                    text = current.weekdayLetter.uppercase(),
-                    style = MaterialTheme.typography.sectionLabel(12),
-                    color = weekdayColor,
-                    minFontSize = FemtoDimens.TextXs,
-                )
+                DayGutterWeekday(day = current, isToday = isToday)
                 Text(
                     text = "${current.date.dayOfMonth}",
                     style = MaterialTheme.typography.calendarWeekday(),
@@ -275,14 +263,7 @@ private fun AgendaEvent(
     modifier = modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(2.dp),
 ) {
-    // Indent the non-title lines past the bar gutter so every line shares the
-    // title's left edge; the bar leads the title row, spanning its rendered lines.
-    val gutterIndent =
-        if (showColorBars) {
-            Modifier.padding(start = FemtoDimens.CalendarBarGutter)
-        } else {
-            Modifier
-        }
+    val gutterIndent = Modifier.calendarBarIndent(showColorBars)
     Text(
         text = eventTimeRange(event, is24Hour),
         modifier = gutterIndent,
@@ -290,25 +271,15 @@ private fun AgendaEvent(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
     )
-    Row(
-        // Match the card: IntrinsicSize.Min sizes this row to the title text,
-        // so the bar's fillMaxHeight spans exactly the rendered line(s) rather
-        // than floating as a fixed-height stub beside a wrapped title.
-        modifier = Modifier.height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(FemtoDimens.CalendarBarGap),
-    ) {
-        if (showColorBars) {
-            CalendarColorBar(color = event.color, modifier = Modifier.fillMaxHeight())
-        }
-        Text(
-            text = event.title,
-            modifier = Modifier.weight(1f),
-            // titleLarge (24sp) is above the body floor; the panel has room to wrap
-            // the whole title rather than ellipsize like the compact card.
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-    }
+    EventTitleRow(
+        title = event.title,
+        color = event.color,
+        showColorBar = showColorBars,
+        // titleLarge (24sp) is above the body floor; the panel has room to wrap
+        // the whole title rather than ellipsize like the compact card.
+        style = MaterialTheme.typography.titleLarge,
+        textColor = MaterialTheme.colorScheme.onSurface,
+    )
     event.location?.takeUnless { it.isBlank() }?.let { location ->
         Text(
             text = location,
@@ -328,15 +299,23 @@ private fun AgendaEvent(
 private fun eventTimeRange(
     event: EventItem,
     is24Hour: Boolean,
-): String {
-    val formatter = clockTimeFormatter(is24Hour)
+): String =
+    eventTimeRangeOrNull(event, clockTimeFormatter(is24Hour, LocalLocale.current.platformLocale))
+        ?: stringResource(R.string.calendar_all_day)
+
+// The time range without the all-day words, which need a composition to resolve:
+// null when neither bound falls on the event's day.
+internal fun eventTimeRangeOrNull(
+    event: EventItem,
+    formatter: DateTimeFormatter,
+): String? {
     val start = event.time?.format(formatter)
     val end = event.endTime?.format(formatter)
     return when {
         start != null && end != null -> "$start – $end"
         start != null -> start
         end != null -> "– $end"
-        else -> stringResource(R.string.calendar_all_day)
+        else -> null
     }
 }
 

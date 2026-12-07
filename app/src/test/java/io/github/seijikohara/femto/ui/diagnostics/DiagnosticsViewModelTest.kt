@@ -8,6 +8,8 @@ import io.github.seijikohara.femto.data.diagnostics.SectionCollector
 import io.github.seijikohara.femto.data.diagnostics.SectionId
 import io.github.seijikohara.femto.data.diagnostics.SectionPayload
 import io.github.seijikohara.femto.data.music.MusicCardState
+import io.github.seijikohara.femto.testfixtures.FAKE_MUSIC_PACKAGE
+import io.github.seijikohara.femto.testfixtures.MainDispatcherRule
 import io.github.seijikohara.femto.testfixtures.fakeDiagnosticSections
 import io.github.seijikohara.femto.testfixtures.fakeNowPlaying
 import kotlinx.coroutines.CompletableDeferred
@@ -19,33 +21,22 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import org.junit.After
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 class DiagnosticsViewModelTest {
-    @Before
-    fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
-    }
-
-    @After
-    fun tearDown() {
-        Dispatchers.resetMain()
-    }
+    @get:Rule
+    val mainRule = MainDispatcherRule(UnconfinedTestDispatcher())
 
     @Test
     fun `init refresh streams every section into uiState`() =
@@ -190,6 +181,22 @@ class DiagnosticsViewModelTest {
         }
 
     @Test
+    fun `Reset collects the report again and shows every fact`() =
+        runTest {
+            var providerCalls = 0
+            val collectors = collectorsFor(fakeDiagnosticSections())
+            val viewModel = viewModel(collectorsProvider = { collectors.also { providerCalls++ } })
+            viewModel.uiState.test {
+                awaitItem()
+                viewModel.onAction(DiagnosticsAction.ToggleProblemsOnly)
+                assertTrue(awaitItem().problemsOnly)
+                viewModel.onAction(DiagnosticsAction.Reset)
+                assertEquals(false to 2, expectMostRecentItem().problemsOnly to providerCalls)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
     fun `a live music emission updates the MUSIC Session fact without a refresh`() =
         runTest {
             val musicFlow = MutableStateFlow<MusicCardState>(MusicCardState.NoActiveSession)
@@ -201,7 +208,7 @@ class DiagnosticsViewModelTest {
                 )
                 musicFlow.value = MusicCardState.Playing(fakeNowPlaying())
                 assertEquals(
-                    DiagnosticFact("Session", FactValue.Text("com.example.music (playing)")),
+                    DiagnosticFact("Session", FactValue.Text("$FAKE_MUSIC_PACKAGE (playing)")),
                     awaitItem().sessionFact(),
                 )
                 cancelAndIgnoreRemainingEvents()

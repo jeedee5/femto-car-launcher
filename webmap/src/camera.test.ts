@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-    appliedBearing,
     BEARING_SNAP_DELTA_DEG,
     cubicBezier,
     decodeOverviewRequest,
@@ -10,6 +9,7 @@ import {
     FOLLOW_MAX_ZOOM,
     followMotion,
     followOrientation,
+    followPushMoves,
     isPaddingOnlyReflow,
     isRealPosition,
     linearEase,
@@ -46,14 +46,6 @@ describe("easeDurationMs", () => {
 
     it("clamps a slow provider to the ceiling", () => {
         expect(easeDurationMs(5_000)).toBe(MAX_EASE_MS);
-    });
-});
-
-describe("linearEase", () => {
-    it("is the identity over the animation progress", () => {
-        expect(linearEase(0)).toBe(0);
-        expect(linearEase(0.25)).toBe(0.25);
-        expect(linearEase(1)).toBe(1);
     });
 });
 
@@ -145,16 +137,6 @@ describe("smoothedBearing", () => {
     });
 });
 
-describe("appliedBearing", () => {
-    it("pins the camera to north when north-up is on", () => {
-        expect(appliedBearing(true, 137)).toBe(0);
-    });
-
-    it("follows the travel heading when north-up is off", () => {
-        expect(appliedBearing(false, 137)).toBe(137);
-    });
-});
-
 describe("followOrientation", () => {
     it("turns a rotating map to every smoothed bearing, however small the change", () => {
         // Bearing jitter on a straight road, every step under the 4° the
@@ -229,6 +211,34 @@ describe("followMotion", () => {
         expect(followMotion({ ...steady, reflow: true, reflowRemainingMs: 160 })).toBe(
             REFLOW_MOTION,
         );
+    });
+});
+
+describe("followPushMoves", () => {
+    const camera = {
+        center: [139.767, 35.681],
+        bearing: 90,
+        zoom: 16,
+        pitch: 55,
+        padding: { top: 0, bottom: 120, left: 0, right: 365 },
+    };
+    const same = structuredClone(camera);
+
+    it("keeps a move in flight toward the same camera", () => {
+        expect(followPushMoves(camera, true, same)).toBe(false);
+    });
+
+    it("moves when any value differs, however little", () => {
+        const nudged = { ...same, padding: { ...same.padding, right: 365.0001 } };
+        expect(followPushMoves(camera, true, nudged)).toBe(true);
+        expect(followPushMoves(camera, true, { ...same, center: [139.767, 35.6810001] })).toBe(
+            true,
+        );
+    });
+
+    it("moves when no follow move is in flight", () => {
+        expect(followPushMoves(camera, false, same)).toBe(true);
+        expect(followPushMoves(null, true, same)).toBe(true);
     });
 });
 

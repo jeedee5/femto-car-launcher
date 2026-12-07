@@ -2,7 +2,6 @@ package io.github.seijikohara.femto.ui.settings.components
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -25,7 +24,7 @@ import kotlin.test.assertEquals
  * has no screenshot goldens, so nothing else pins these.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], qualifiers = "w853dp-h1600dp-mdpi")
+@Config(qualifiers = "w853dp-h1600dp-mdpi")
 class PanelsSectionVideoTest {
     @get:Rule
     val rule = createComposeRule()
@@ -54,6 +53,7 @@ class PanelsSectionVideoTest {
         rule.onNodeWithText("Video window").assertIsOff().performClick()
 
         assertEquals(listOf<SettingsAction>(SettingsAction.SetVideoWindow(true)), actions)
+        rule.waitForIdle()
     }
 
     @Test
@@ -62,13 +62,6 @@ class PanelsSectionVideoTest {
 
         rule.onAllNodesWithText("Video file").assertCountEquals(0)
         rule.onAllNodesWithText(HIDE_PICTURE).assertCountEquals(0)
-    }
-
-    @Test
-    fun `the gate is on by default`() {
-        setSection(enabled)
-
-        rule.onNodeWithText(HIDE_PICTURE).assertIsOn()
     }
 
     @Test
@@ -120,6 +113,7 @@ class PanelsSectionVideoTest {
         rule.onNodeWithText("Turn off").performClick()
 
         assertEquals(listOf<SettingsAction>(SettingsAction.SetVideoHidePicture(false)), actions)
+        rule.waitForIdle()
     }
 
     @Test

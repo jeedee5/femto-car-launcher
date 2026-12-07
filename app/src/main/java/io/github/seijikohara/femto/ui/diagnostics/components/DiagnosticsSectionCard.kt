@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +24,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,7 +39,9 @@ import io.github.seijikohara.femto.data.diagnostics.FactHealth
 import io.github.seijikohara.femto.data.diagnostics.FactValue
 import io.github.seijikohara.femto.data.diagnostics.SectionId
 import io.github.seijikohara.femto.data.diagnostics.SectionPayload
+import io.github.seijikohara.femto.data.diagnostics.health
 import io.github.seijikohara.femto.data.diagnostics.issues
+import io.github.seijikohara.femto.ui.common.PanelIconButtonShape
 import io.github.seijikohara.femto.ui.theme.FemtoCircularProgressIndicator
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoIcon
@@ -129,7 +131,7 @@ private fun SectionHeader(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = FemtoDimens.MinTouchTarget)
-                .clickable(onClick = onToggle)
+                .clickable(role = Role.Button, onClick = onToggle)
                 .semantics { contentDescription = toggleDescription },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -203,8 +205,8 @@ private fun LogsCopyButton(
         modifier =
             modifier
                 .size(FemtoDimens.MinTouchTarget)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable {
+                .clip(PanelIconButtonShape)
+                .clickable(role = Role.Button) {
                     scope.launch {
                         clipboard.setClipEntry(
                             ClipEntry(ClipData.newPlainText("diagnostics-logs", lines.joinToString("\n"))),
@@ -253,9 +255,7 @@ private fun SectionBody(
                     // different, shoutier voice than every other status value on the
                     // screen — the WARNING color already carries the emphasis.
                     value = if (row.granted) "granted" else "denied",
-                    // A denied install-time permission is informational, not a
-                    // failure — only a denied runtime grant tints as an issue.
-                    health = if (row.granted || !row.dangerous) FactHealth.OK else FactHealth.WARNING,
+                    health = row.health,
                 )
             }
             payload.extras.forEach { FactRow(it) }

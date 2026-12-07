@@ -1,6 +1,8 @@
 package io.github.seijikohara.femto.data.map.offline
 
 import android.util.Log
+import io.github.seijikohara.femto.data.common.atomicTempSibling
+import io.github.seijikohara.femto.data.common.await
 import io.github.seijikohara.femto.data.common.download.RemoteFileApi
 import io.github.seijikohara.femto.data.common.download.RemoteFileFeed
 import io.github.seijikohara.femto.data.common.download.copyChunks
@@ -8,6 +10,8 @@ import io.github.seijikohara.femto.data.common.download.etagOrNull
 import io.github.seijikohara.femto.data.common.download.openForWriting
 import io.github.seijikohara.femto.data.common.download.requestTo
 import io.github.seijikohara.femto.data.common.download.sendableEtagOrNull
+import io.github.seijikohara.femto.data.common.renameDurablyTo
+import io.github.seijikohara.femto.data.common.syncToDiskCatching
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,7 +25,7 @@ import java.net.HttpURLConnection.HTTP_OK
 
 private const val TAG = "RegionFeedApi"
 
-internal const val REGION_INDEX_URL = "https://download.geofabrik.de/index-v1.json"
+internal const val REGION_INDEX_URL = "${REGION_HOST_PREFIX}index-v1.json"
 
 /**
  * The largest index body kept. The real index is a few megabytes; a body past
@@ -40,6 +44,8 @@ internal class RegionFeedApi(
     private val hostPrefix: String = REGION_HOST_PREFIX,
     private val indexUrl: String = REGION_INDEX_URL,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    // Flushes the staged index before its rename; a seam, so a JVM test can watch the call or make it fail.
+    private val syncFile: (File) -> Result<Unit> = File::syncToDiskCatching,
 ) : RegionFeed,
     RemoteFileFeed by RemoteFileApi(client, userAgent, hostPrefix, ioDispatcher) {
     override suspend fun index(
@@ -54,9 +60,9 @@ internal class RegionFeedApi(
         target: File,
         etag: String?,
     ): IndexResult {
-        val staging = File(target.parentFile, target.name + ".tmp")
+        val staging = target.atomicTempSibling()
         return try {
-            client.newCall(indexRequest(etag)).execute().use { response ->
+            client.newCall(indexRequest(etag)).await().use { response ->
                 when (val code = response.code) {
                     HTTP_NOT_MODIFIED -> IndexResult.NotModified
                     HTTP_OK if response.replacesIndex(staging, target) -> IndexResult.Fresh(response.etagOrNull())
@@ -74,14 +80,24 @@ internal class RegionFeedApi(
 
     // True when the whole body fit under MAX_REGION_INDEX_BYTES and replaced
     // [target]. The count is taken as copied, after OkHttp's inflation: a
-    // compressed body announces no length to trust.
+    // compressed body announces no length to trust. The staged bytes are synced
+    // before the rename, which can otherwise reach the disk first and leave an
+    // empty index; one that cannot be synced leaves the old index in place. The
+    // rename is flushed too: a power cut that undid it could leave the old index
+    // under the new ETag, which every later request would revalidate as current.
     private suspend fun Response.replacesIndex(
         staging: File,
         target: File,
     ): Boolean =
         openForWriting(staging, append = false)
             .use { output -> body.byteStream().copyChunks(output, limit = MAX_REGION_INDEX_BYTES + 1) }
-            .let { copiedBytes -> copiedBytes <= MAX_REGION_INDEX_BYTES && staging.renameTo(target) }
+            .let { copiedBytes ->
+                copiedBytes <= MAX_REGION_INDEX_BYTES &&
+                    syncFile(staging)
+                        .onFailure { Log.w(TAG, "index not synced: ${it.javaClass.simpleName}") }
+                        .isSuccess &&
+                    staging.renameDurablyTo(target)
+            }
 
     // Compression is left to OkHttp here: nothing compares the index's size.
     private fun indexRequest(etag: String?): Request =

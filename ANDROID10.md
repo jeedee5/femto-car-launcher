@@ -20,9 +20,9 @@ Part of the compat work comes from
 
 ## Fork additions
 
-- **Music sources panel** (`ui/musicsources/`, `data/music/MusicSources.kt`): a dashboard panel above the music card with one-tap shortcuts to the music apps you pick (pencil/+ button) plus the app that played last (marked with a dot). A tap pauses the current player, then starts the chosen app in the background through the launcher's resume chain; apps without a media browser service (a head unit's radio or Bluetooth music) are opened instead. Toggle under Settings → Panels → Music sources. Kept in its own files so upstream merges stay conflict-free; the only hooks are one call in `DashboardScaffold.kt` and one row in `PanelsSection.kt`.
+- **Music sources panel** (`ui/musicsources/`, `data/music/MusicSources.kt`): a dashboard panel above the music card with one-tap shortcuts to the music apps you pick (pencil/+ button) plus the app that played last (marked with a dot). A tap pauses the current player, then starts the chosen app in the background through the launcher's resume chain; apps without a media browser service (a head unit's radio or Bluetooth music) are opened instead. Toggle under Settings → Panels → Music sources. Kept in its own files so upstream merges stay conflict-free; the only hooks are one call in `FloatingCardColumn.kt` and one row in `PanelsSection.kt`.
 
-- **Phone button on head units** (`data/apps/HeadUnitPhoneApps.kt`): upstream's Phone button sends `ACTION_DIAL` and falls back to the contacts app; on these units neither exists, so the button did nothing. The fork tries the head unit's Bluetooth phone app in between (`com.autochips.bluetooth/.MainBluetoothActivity` on the UIS8581A/ZA001). The only hook is a few lines in `MainActivity.launchDialer`.
+- **Phone button on head units** (`data/apps/HeadUnitPhoneApps.kt`): upstream's Phone button sends `ACTION_DIAL` and falls back to the contacts app; on these units neither exists, so the button did nothing. The fork tries the head unit's Bluetooth phone app in between (`com.autochips.bluetooth/.MainBluetoothActivity` on the UIS8581A/ZA001). The only hook is a few lines in `ui/launch/ExternalIntents.launchDialer`.
 
 ## Device requirements
 

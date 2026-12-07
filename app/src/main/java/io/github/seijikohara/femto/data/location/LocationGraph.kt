@@ -2,6 +2,7 @@ package io.github.seijikohara.femto.data.location
 
 import android.content.Context
 import android.location.Location
+import io.github.seijikohara.femto.data.common.ProcessSingleton
 import io.github.seijikohara.femto.data.common.WhileUiSubscribed
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,15 +41,27 @@ internal class LocationGraph private constructor(
 
     private val preferences: LocationSettingsStore = LocationPreferences(context)
 
-    private val locationRepository = LocationRepository(context, preferences.settings)
+    private val locationRepository = LocationRepository(context, preferences.settings, scope = scope)
 
-    /** Track recorder; Settings reaches it for delete / GPX export. */
-    val trackLog: TrackLogRepository =
-        TrackLogRepository(
-            dao = TrackLogDatabase.get(context).trackPointDao(),
+    private val trackPointDao = TrackLogDatabase.get(context).trackPointDao()
+
+    private val trackRecorder =
+        TrackRecorder(
+            dao = trackPointDao,
             settings = preferences.settings,
             scope = scope,
         )
+
+    // Held only so the graph owns it; its prune loop runs on the graph scope.
+    private val trackRetention =
+        TrackRetention(
+            dao = trackPointDao,
+            settings = preferences.settings,
+            scope = scope,
+        )
+
+    /** Track log reader; Settings reaches it for delete / GPX export. */
+    val trackLog: TrackLogRepository = TrackLogRepository(dao = trackPointDao)
 
     private val tripRepository =
         TripRepository(
@@ -57,7 +70,7 @@ internal class LocationGraph private constructor(
             // The tap runs on the trip chain's single sequence, so the recorder
             // sees exactly the fixes trip math accepts — same lifecycle, no
             // second collector on the shared location flow.
-            trackTap = TripFixTap { location, tripId -> trackLog.offer(location, tripId) },
+            trackTap = TripFixTap { location, tripId -> trackRecorder.offer(location, tripId) },
             autoReset = preferences.settings.map { it.tripAutoReset }.distinctUntilChanged(),
         )
 
@@ -80,12 +93,8 @@ internal class LocationGraph private constructor(
     fun resetTrip() = tripRepository.reset()
 
     companion object {
-        @Volatile
-        private var instance: LocationGraph? = null
+        private val holder = ProcessSingleton { app -> LocationGraph(app) }
 
-        fun get(context: Context): LocationGraph =
-            instance ?: synchronized(this) {
-                instance ?: LocationGraph(context.applicationContext).also { instance = it }
-            }
+        fun get(context: Context): LocationGraph = holder.get(context)
     }
 }

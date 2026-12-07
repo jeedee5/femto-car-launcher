@@ -1,17 +1,17 @@
 package io.github.seijikohara.femto.ui.video
 
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.seijikohara.femto.data.common.UI_SUBSCRIPTION_GRACE_MS
 import io.github.seijikohara.femto.data.location.VehicleMotion
 import io.github.seijikohara.femto.data.video.VIDEO_PICTURE_STOP_DWELL_MS
-import io.github.seijikohara.femto.data.video.adoptSource
+import io.github.seijikohara.femto.data.video.adoptSourceOrRefusal
 import io.github.seijikohara.femto.testfixtures.FakeVideoPlayer
 import io.github.seijikohara.femto.testfixtures.FakeVideoSettingsStore
 import io.github.seijikohara.femto.testfixtures.FakeVideoSourceGrants
-import kotlinx.coroutines.Dispatchers
+import io.github.seijikohara.femto.testfixtures.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,12 +21,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -38,20 +35,14 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class VideoViewModelTest {
     private val dispatcher = StandardTestDispatcher()
+
+    @get:Rule
+    val mainRule = MainDispatcherRule(dispatcher)
+
     private val motion = MutableStateFlow(VehicleMotion.UNKNOWN)
     private val player = FakeVideoPlayer()
     private val grants = FakeVideoSourceGrants(held = setOf(FILE))
     private val store = FakeVideoSettingsStore()
-
-    @Before
-    fun setUp() {
-        Dispatchers.setMain(dispatcher)
-    }
-
-    @After
-    fun tearDown() {
-        Dispatchers.resetMain()
-    }
 
     @Test
     fun `a window turned off loads nothing`() =
@@ -187,7 +178,7 @@ class VideoViewModelTest {
             assertTrue(viewModel.uiState.value.pickFailed)
 
             // Settings adopts a file through the same store.
-            store.adoptSource(SETTINGS_FILE, FakeVideoSourceGrants())
+            assertNull(store.adoptSourceOrRefusal(SETTINGS_FILE, FakeVideoSourceGrants()))
             advanceUntilIdle()
 
             assertFalse(viewModel.uiState.value.pickFailed)
@@ -327,6 +318,23 @@ class VideoViewModelTest {
         }
 
     @Test
+    fun `a settings read that fails hides the picture while driving and throws nothing`() =
+        runTest(dispatcher) {
+            val failing = FakeVideoSettingsStore(readFailure = IllegalStateException("unreadable"))
+            motion.value = VehicleMotion.PARKED
+            val viewModel = viewModel(store = failing)
+            subscribe(viewModel)
+            advanceTimeBy(VIDEO_PICTURE_STOP_DWELL_MS)
+            runCurrent()
+            assertTrue(viewModel.pictureVisible.value)
+
+            motion.value = VehicleMotion.MOVING
+            runCurrent()
+
+            assertFalse(viewModel.pictureVisible.value)
+        }
+
+    @Test
     fun `playback keeps going with no one watching the window`() =
         runTest(dispatcher) {
             enableWith(FILE)
@@ -346,16 +354,7 @@ class VideoViewModelTest {
     fun `clearing the ViewModel releases the player`() =
         runTest(dispatcher) {
             val owner = ViewModelStore()
-            ViewModelProvider.create(
-                owner,
-                object : ViewModelProvider.Factory {
-                    @Suppress("UNCHECKED_CAST")
-                    override fun <T : ViewModel> create(
-                        modelClass: Class<T>,
-                        extras: CreationExtras,
-                    ): T = viewModel() as T
-                },
-            )[VideoViewModel::class]
+            ViewModelProvider.create(owner, viewModelFactory { initializer { viewModel() } })[VideoViewModel::class]
 
             owner.clear()
 
@@ -367,14 +366,16 @@ class VideoViewModelTest {
         store.setSourceUri(uri)
     }
 
-    private fun viewModel(grants: FakeVideoSourceGrants = this.grants) =
-        VideoViewModel(
-            store = store,
-            grants = grants,
-            motion = motion,
-            player = player,
-            ioDispatcher = dispatcher,
-        )
+    private fun viewModel(
+        grants: FakeVideoSourceGrants = this.grants,
+        store: FakeVideoSettingsStore = this.store,
+    ) = VideoViewModel(
+        store = store,
+        grants = grants,
+        motion = motion,
+        player = player,
+        ioDispatcher = dispatcher,
+    )
 
     private fun TestScope.subscribe(viewModel: VideoViewModel) {
         backgroundScope.launch { viewModel.uiState.collect {} }

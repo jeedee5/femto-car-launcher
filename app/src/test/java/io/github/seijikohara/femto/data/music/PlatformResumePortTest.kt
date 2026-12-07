@@ -1,8 +1,10 @@
 package io.github.seijikohara.femto.data.music
 
 import android.app.Application
+import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Handler
 import androidx.core.content.getSystemService
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
@@ -19,7 +21,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowMediaController
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
@@ -30,7 +35,6 @@ import kotlin.test.assertIs
  * MusicSessionRepositoryTest: the watch runs on Main.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
 @LooperMode(LooperMode.Mode.INSTRUMENTATION_TEST)
 class PlatformResumePortTest {
     private val application: Application = ApplicationProvider.getApplicationContext()
@@ -80,8 +84,10 @@ class PlatformResumePortTest {
             }
         }
 
+    // Covers the session joining only. In this test a state change pushed later inside that session is not heard
+    // (the callback registration on it does not take here), so that path has no case.
     @Test
-    fun `a session the app starts after the watch began is heard`() =
+    fun `a session the app starts after the watch began is heard as it joins`() =
         runTest {
             port.sessions(FAKE_MUSIC_PACKAGE).test {
                 assertEquals(ResumeWatch(), awaitItem())
@@ -101,7 +107,29 @@ class PlatformResumePortTest {
             }
         }
 
+    @Test
+    @Config(shadows = [RefusingCallbackShadowMediaController::class])
+    fun `a session that refuses the callback still counts and the watch goes on`() =
+        runTest {
+            sessionManager.addFakeSession(application, FAKE_MUSIC_PACKAGE, PlaybackState.STATE_PLAYING)
+
+            port.sessions(FAKE_MUSIC_PACKAGE).test {
+                assertEquals(ResumeWatch(target = SessionPlayback.PLAYING), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
     private companion object {
         const val OTHER_PACKAGE = "com.example.other"
     }
+}
+
+/** A session that throws on every callback registration, as a session whose binder has died can. */
+@Implements(MediaController::class)
+internal class RefusingCallbackShadowMediaController : ShadowMediaController() {
+    @Implementation
+    override fun registerCallback(
+        callback: MediaController.Callback,
+        handler: Handler?,
+    ): Unit = throw IllegalStateException("callback refused")
 }
