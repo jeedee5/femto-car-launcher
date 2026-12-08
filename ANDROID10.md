@@ -24,6 +24,8 @@ Part of the compat work comes from
 
 - **Phone button on head units** (`data/apps/HeadUnitPhoneApps.kt`): upstream's Phone button sends `ACTION_DIAL` and falls back to the contacts app; on these units neither exists, so the button did nothing. The fork tries the head unit's Bluetooth phone app in between (`com.autochips.bluetooth/.MainBluetoothActivity` on the UIS8581A/ZA001). The only hook is a few lines in `ui/launch/ExternalIntents.launchDialer`.
 
+- **Voice button opens Google voice search** (`ui/launch/ExternalIntents.launchGoogleVoiceCommand`): the dock's voice button first fires `ACTION_VOICE_COMMAND` at the Google app (`com.google.android.googlequicksearchbox`) instead of the launcher's own speech-to-text. Without the Google app it falls back to upstream's behaviour (system assistant or the in-app voice sheet, per Settings). The only hook is the `OpenAssistant` branch in `MainActivity`.
+
 ## Device requirements
 
 - Android System WebView 101 or newer for the map. Stock UIS8581A firmware ships Chromium 90, which leaves the map blank (Diagnostics → Map shows `map-init-exception: unexpected token '{'`). Install a recent Android System WebView (`com.google.android.webview`) from APKMirror: https://www.apkmirror.com/apk/google-inc/android-system-webview/

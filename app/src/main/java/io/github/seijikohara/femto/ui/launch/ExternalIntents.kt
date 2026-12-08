@@ -45,6 +45,18 @@ internal class ExternalIntents(
                 tryStart(intent)
         }
 
+    /**
+     * Fork addition: open the Google app's voice search (`ACTION_VOICE_COMMAND` pinned to its package), so the
+     * dock's voice button hands speech to Google rather than the launcher's own recognizer. Returns false when the
+     * Google app is missing or does not answer, so the caller keeps the regular assistant path.
+     */
+    fun launchGoogleVoiceCommand(): Boolean =
+        tryStart(
+            Intent(Intent.ACTION_VOICE_COMMAND)
+                .setPackage(GOOGLE_APP_PACKAGE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+
     // Fire the intent matching the user's elected assistant option. No package is
     // hard-coded, so each action defers to whichever app the user has elected and
     // works across markets and OEM assistants. A missing handler is a silent
@@ -220,3 +232,5 @@ private const val GOOGLE_MAPS_PLATFORM_TERMS_URL = "https://cloud.google.com/map
 // class first loads, and the getter waits for the tap.
 private val ReleasePageUrl: String
     get() = releasePageUrl(BuildConfig.UPDATE_FEED_BASE_URL, UpdateChannel.ofThisBuildOrNull)
+
+private const val GOOGLE_APP_PACKAGE = "com.google.android.googlequicksearchbox"
