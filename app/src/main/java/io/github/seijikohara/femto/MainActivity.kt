@@ -38,13 +38,11 @@ import io.github.seijikohara.femto.ui.host.LauncherSheetHost
 import io.github.seijikohara.femto.ui.host.LauncherSheetsState
 import io.github.seijikohara.femto.ui.host.SystemOrientationEffect
 import io.github.seijikohara.femto.ui.host.SystemWindowEffects
-import io.github.seijikohara.femto.ui.launch.AssistantPanel
 import io.github.seijikohara.femto.ui.launch.ExternalIntents
 import io.github.seijikohara.femto.ui.locale.resolved
 import io.github.seijikohara.femto.ui.settings.SettingsDestinations
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import io.github.seijikohara.femto.ui.theme.buildFontFamily
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -64,7 +62,6 @@ class MainActivity :
     private val dockPreferences by lazy { DockPreferences(this) }
     private val fontRepository by lazy { FontRepository.get(this) }
     private val intents by lazy { ExternalIntents(this) }
-    private val assistantPanel by lazy { AssistantPanel(this) }
 
     // Backs the splash keep-on-screen condition: stays false while the settings
     // gate in setContent renders nothing, so the splash covers those empty frames
@@ -273,8 +270,6 @@ class MainActivity :
     override fun onResume() {
         super.onResume()
         dismissUpdateNotification()
-        // Fork: the head unit's firmware clears the default assistant at boot; put the Google app back.
-        lifecycleScope.launch(Dispatchers.IO) { val _ = assistantPanel.ensureDefaultAssistant() }
     }
 
     private fun handleHomeEvent(
@@ -320,15 +315,12 @@ class MainActivity :
             }
 
             HomeEvent.OpenAssistant -> {
-                // Fork: the default assistant's compact panel first, then the Google app's full-screen voice
-                // search. Without either, SYSTEM hands off to the default assistant's activity; the sheet is the
-                // fallback when none resolves (e.g. no assistant installed).
-                assistantPanel.open {
-                    if (!intents.launchGoogleVoiceSearch() &&
-                        (display.assistantLaunch != AssistantLaunchSetting.SYSTEM || !intents.launchSystemAssistant())
-                    ) {
-                        setShowAssistant(true)
-                    }
+                // Fork: the Google app's voice search first. Without it, SYSTEM hands off to the default
+                // assistant's overlay; the sheet is the fallback when none resolves (e.g. no assistant installed).
+                if (!intents.launchGoogleVoiceSearch() &&
+                    (display.assistantLaunch != AssistantLaunchSetting.SYSTEM || !intents.launchSystemAssistant())
+                ) {
+                    setShowAssistant(true)
                 }
             }
         }
