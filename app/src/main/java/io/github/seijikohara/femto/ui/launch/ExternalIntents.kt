@@ -50,14 +50,14 @@ internal class ExternalIntents(
 
     /**
      * Fork addition: open the Google app's voice search, so the dock's voice button hands speech to Google rather
-     * than the launcher's own recognizer. `ACTION_VOICE_ASSIST` pinned to the Google app comes first, its
+     * than the launcher's own recognizer. `android.intent.action.VOICE_ASSIST` pinned to the Google app comes first, its
      * `VoiceSearchActivity` second. Not `ACTION_VOICE_COMMAND`: the Google app routes that to its hands-free screen,
      * which closes itself at once when no headset or car mode is active, so the start "succeeds" and nothing shows.
      * Returns false when neither resolves, so the caller keeps the regular assistant path.
      */
     fun launchGoogleVoiceSearch(): Boolean =
         listOf(
-            Intent(Intent.ACTION_VOICE_ASSIST).setPackage(GOOGLE_APP_PACKAGE),
+            Intent(ACTION_VOICE_ASSIST).setPackage(GOOGLE_APP_PACKAGE),
             Intent(Intent.ACTION_MAIN).setComponent(ComponentName(GOOGLE_APP_PACKAGE, GOOGLE_VOICE_SEARCH_ACTIVITY)),
         ).any { intent ->
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -246,4 +246,6 @@ private val ReleasePageUrl: String
     get() = releasePageUrl(BuildConfig.UPDATE_FEED_BASE_URL, UpdateChannel.ofThisBuildOrNull)
 
 private const val GOOGLE_APP_PACKAGE = "com.google.android.googlequicksearchbox"
+// Not public in the SDK (hidden `Intent.ACTION_VOICE_ASSIST`), but the Google app declares it.
+private const val ACTION_VOICE_ASSIST = "android.intent.action.VOICE_ASSIST"
 private const val GOOGLE_VOICE_SEARCH_ACTIVITY = "com.google.android.googlequicksearchbox.VoiceSearchActivity"
