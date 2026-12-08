@@ -49,6 +49,14 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!--
+        Fork: restore the Google app as default assistant after the head
+        unit's firmware clears it at boot (ui/launch/AssistantPanel.kt).
+        Granted only over adb (pm grant); without it the restore is skipped.
+    -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <!--
         media3-exoplayer's library manifest requests WAKE_LOCK: left to its
