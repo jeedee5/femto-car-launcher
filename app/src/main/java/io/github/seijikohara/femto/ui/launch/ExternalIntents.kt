@@ -3,6 +3,7 @@ package io.github.seijikohara.femto.ui.launch
 import android.app.Activity
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
@@ -48,16 +49,20 @@ internal class ExternalIntents(
         }
 
     /**
-     * Fork addition: open the Google app's voice search (`ACTION_VOICE_COMMAND` pinned to its package), so the
-     * dock's voice button hands speech to Google rather than the launcher's own recognizer. Returns false when the
-     * Google app is missing or does not answer, so the caller keeps the regular assistant path.
+     * Fork addition: open the Google app's voice search, so the dock's voice button hands speech to Google rather
+     * than the launcher's own recognizer. `ACTION_VOICE_ASSIST` pinned to the Google app comes first, its
+     * `VoiceSearchActivity` second. Not `ACTION_VOICE_COMMAND`: the Google app routes that to its hands-free screen,
+     * which closes itself at once when no headset or car mode is active, so the start "succeeds" and nothing shows.
+     * Returns false when neither resolves, so the caller keeps the regular assistant path.
      */
-    fun launchGoogleVoiceCommand(): Boolean =
-        tryStart(
-            Intent(Intent.ACTION_VOICE_COMMAND)
-                .setPackage(GOOGLE_APP_PACKAGE)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+    fun launchGoogleVoiceSearch(): Boolean =
+        listOf(
+            Intent(Intent.ACTION_VOICE_ASSIST).setPackage(GOOGLE_APP_PACKAGE),
+            Intent(Intent.ACTION_MAIN).setComponent(ComponentName(GOOGLE_APP_PACKAGE, GOOGLE_VOICE_SEARCH_ACTIVITY)),
+        ).any { intent ->
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            activity.packageManager.resolveActivityCompat(intent) != null && tryStart(intent)
+        }
 
     // Fire the intent matching the user's elected assistant option. No package is
     // hard-coded, so each action defers to whichever app the user has elected and
@@ -241,3 +246,4 @@ private val ReleasePageUrl: String
     get() = releasePageUrl(BuildConfig.UPDATE_FEED_BASE_URL, UpdateChannel.ofThisBuildOrNull)
 
 private const val GOOGLE_APP_PACKAGE = "com.google.android.googlequicksearchbox"
+private const val GOOGLE_VOICE_SEARCH_ACTIVITY = "com.google.android.googlequicksearchbox.VoiceSearchActivity"

@@ -24,7 +24,7 @@ Part of the compat work comes from
 
 - **Phone button on head units** (`data/apps/HeadUnitPhoneApps.kt`): upstream's Phone button sends `ACTION_DIAL` and falls back to the contacts app; on these units neither exists, so the button did nothing. The fork tries the head unit's Bluetooth phone app in between (`com.autochips.bluetooth/.MainBluetoothActivity` on the UIS8581A/ZA001). The only hook is a few lines in `ui/launch/ExternalIntents.launchDialer`.
 
-- **Voice button opens Google voice search** (`ui/launch/ExternalIntents.launchGoogleVoiceCommand`): the dock's voice button first fires `ACTION_VOICE_COMMAND` at the Google app (`com.google.android.googlequicksearchbox`) instead of the launcher's own speech-to-text. Without the Google app it falls back to upstream's behaviour (system assistant or the in-app voice sheet, per Settings). The only hook is the `OpenAssistant` branch in `MainActivity`.
+- **Voice button opens Google voice search** (`ui/launch/ExternalIntents.launchGoogleVoiceSearch`): the dock's voice button first opens the Google app's voice search (`ACTION_VOICE_ASSIST` pinned to `com.google.android.googlequicksearchbox`, then its `VoiceSearchActivity`) instead of the launcher's own speech-to-text. `ACTION_VOICE_COMMAND` is avoided: the Google app sends it to a hands-free screen that closes itself at once on a head unit. Without the Google app it falls back to upstream's behaviour (system assistant or the in-app voice sheet, per Settings). The only hook is the `OpenAssistant` branch in `MainActivity`.
 
 ## Device requirements
 

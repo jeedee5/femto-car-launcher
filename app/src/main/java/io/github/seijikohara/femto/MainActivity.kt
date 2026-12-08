@@ -317,7 +317,7 @@ class MainActivity :
             HomeEvent.OpenAssistant -> {
                 // Fork: the Google app's voice search first. Without it, SYSTEM hands off to the default
                 // assistant's overlay; the sheet is the fallback when none resolves (e.g. no assistant installed).
-                if (!intents.launchGoogleVoiceCommand() &&
+                if (!intents.launchGoogleVoiceSearch() &&
                     (display.assistantLaunch != AssistantLaunchSetting.SYSTEM || !intents.launchSystemAssistant())
                 ) {
                     setShowAssistant(true)
