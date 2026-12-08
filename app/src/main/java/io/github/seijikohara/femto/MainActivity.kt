@@ -2,15 +2,16 @@ package io.github.seijikohara.femto
 
 import android.os.Bundle
 import android.text.format.DateFormat
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -25,6 +26,7 @@ import io.github.seijikohara.femto.data.dock.DockPreferences
 import io.github.seijikohara.femto.data.fonts.FontRepository
 import io.github.seijikohara.femto.data.system.SystemPermissionSignals
 import io.github.seijikohara.femto.data.update.dismissUpdateNotification
+import io.github.seijikohara.femto.ui.common.FullscreenHost
 import io.github.seijikohara.femto.ui.home.DashboardSettings
 import io.github.seijikohara.femto.ui.home.HomeEvent
 import io.github.seijikohara.femto.ui.home.HomeRoute
@@ -48,7 +50,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-class MainActivity : ComponentActivity() {
+class MainActivity :
+    GrantWatchingActivity(),
+    FullscreenHost {
+    // The fullscreen choice applied to this window (SystemWindowEffects writes
+    // it), which the dialogs this activity hosts follow.
+    override var fullscreen by mutableStateOf(false)
+
     private val appsRepository by lazy { AppsRepository(this) }
     private val displayPreferences by lazy { DisplayPreferences(this) }
     private val dockPreferences by lazy { DockPreferences(this) }
@@ -69,11 +77,24 @@ class MainActivity : ComponentActivity() {
     // passes — whichever comes first. Main-thread only, like settingsReady.
     private var fontsReady = false
 
+    // Whether the startup request for the dashboard permissions still waits for
+    // its result. The notification ask waits for it (BackgroundRangingController):
+    // Android answers a request made meanwhile without a dialog. Main-thread only.
+    private var dashboardRequestInFlight = false
+
     // Emit on the process-wide refresh signal so permission-gated flows (e.g.
     // the Bluetooth dock indicator) re-read after a late runtime grant.
     private val permissionsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            dashboardRequestInFlight = false
             SystemPermissionSignals.refreshes.tryEmit(Unit)
+        }
+
+    // The trip notification's own launcher: its empty result re-arms the ask
+    // instead of refreshing (see onNotificationAskResult).
+    private val notificationLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            onNotificationAskResult(it)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,8 +114,9 @@ class MainActivity : ComponentActivity() {
             fontsReady = true
         }
         enableEdgeToEdge()
-        requestRuntimePermissions(permissionsLauncher)
-        BackgroundRangingController(this, permissionsLauncher).observeBackgroundRanging()
+        requestRuntimePermissions(permissionsLauncher) { dashboardRequestInFlight = true }
+        BackgroundRangingController(this, notificationLauncher, { dashboardRequestInFlight })
+            .observeBackgroundRanging()
         setContent {
             // User display settings override the locale/system defaults; the theme
             // + font feed FemtoTheme, the units + clock feed the dashboard.

@@ -43,7 +43,7 @@ internal fun weatherFact(attempt: WeatherAttempt?): DiagnosticFact =
         attempt?.let { (outcome, atMs) ->
             "${outcome.label} (last refresh ${formatEpochMillis(atMs)})".let { value ->
                 when (outcome) {
-                    WeatherOutcome.NoFix, WeatherOutcome.Fetched -> FactValue.Text(value)
+                    WeatherOutcome.NoFix, WeatherOutcome.Fetched, WeatherOutcome.Cached -> FactValue.Text(value)
                     is WeatherOutcome.NoForecast -> FactValue.Status(value, FactHealth.WARNING)
                 }
             }
@@ -55,6 +55,7 @@ private val WeatherOutcome.label: String
         when (this) {
             WeatherOutcome.NoFix -> "waiting for a location fix"
             WeatherOutcome.Fetched -> "fetched"
+            WeatherOutcome.Cached -> "cached"
             is WeatherOutcome.Refused -> "refused: HTTP $httpCode"
             WeatherOutcome.Throttled -> "throttled by the service"
             is WeatherOutcome.Failed -> "failed: $cause"

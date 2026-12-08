@@ -16,17 +16,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
-import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.music.LastPlayedTrack
 import io.github.seijikohara.femto.data.music.MusicCardState
 import io.github.seijikohara.femto.data.music.MusicCommand
 import io.github.seijikohara.femto.data.music.NowPlaying
-import io.github.seijikohara.femto.data.music.sourceLabel
 import io.github.seijikohara.femto.ui.common.GlassConfig
 import io.github.seijikohara.femto.ui.common.GlassSurface
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
@@ -65,7 +62,8 @@ internal const val MUSIC_CARD_TAG = "music-card"
  *
  * The idle variants render in the same outer dimensions, reserved by measuring
  * an unplaced sample of the Playing layout (see `PlayingHeightReserve` in
- * `MusicCardStates.kt`): `NeedsPermission` is
+ * `MusicCardStates.kt`): `Pending` is the
+ * bare card (see [MusicPendingState]); `NeedsPermission` is
  * the connect CTA; `NoActiveSession` is a "nothing is playing" Play
  * affordance (tap resumes the last session via a media key, falling back to
  * launching the user's music app — see [MusicEmptyState]). `LastPlayed` is the
@@ -109,6 +107,10 @@ internal fun MusicCard(
         contentKey = { it::class },
     ) { shown ->
         when (shown) {
+            MusicCardState.Pending -> {
+                MusicPendingState(showAlbum = showAlbum)
+            }
+
             MusicCardState.NeedsPermission -> {
                 MusicConnectState(onConnect = onConnect, showAlbum = showAlbum)
             }
@@ -155,11 +157,7 @@ private fun PlayingState(
     showArt: Boolean,
     stationary: Boolean,
 ) = MusicCardLayout(
-    openLabel =
-        stringResource(
-            R.string.music_open_source,
-            sourceLabel(nowPlaying.packageName) ?: stringResource(R.string.music_now_playing),
-        ),
+    openLabel = nowPlaying.openSourceLabel(),
     onOpen = { onLaunchSource(nowPlaying.packageName) },
     art =
         if (showArt) {
@@ -175,7 +173,7 @@ private fun PlayingState(
         },
     meta = { metaModifier ->
         MusicMetaAndProgress(
-            source = sourceLabel(nowPlaying.packageName) ?: stringResource(R.string.music_now_playing),
+            source = nowPlaying.sourceName(),
             sourceIcon = nowPlaying.sourceIcon,
             title = nowPlaying.title,
             artist = nowPlaying.artist,

@@ -35,6 +35,7 @@ import com.composables.icons.lucide.Lucide
 import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.calendar.CalendarInfo
 import io.github.seijikohara.femto.ui.common.DialogButton
+import io.github.seijikohara.femto.ui.common.DialogFullscreenEffect
 import io.github.seijikohara.femto.ui.common.MessageDialog
 import io.github.seijikohara.femto.ui.musicsources.MusicSourcesSwitch
 import io.github.seijikohara.femto.ui.settings.SettingsAction
@@ -306,6 +307,7 @@ private fun MultiSelectDialog(
     onDismissRequest = onDismiss,
     title = { Text(title) },
     text = {
+        DialogFullscreenEffect()
         when {
             !hasCalendarAccess -> {
                 Column {
