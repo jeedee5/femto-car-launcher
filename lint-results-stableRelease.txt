@@ -1,0 +1,157 @@
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/data/diagnostics/AppFactsCollector.kt:39: Hint: Field requires API level 30 (current min is 29): android.app.ApplicationExitInfo#REASON_CRASH [InlinedApi]
+        ApplicationExitInfo.REASON_CRASH,
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/data/diagnostics/AppFactsCollector.kt:40: Hint: Field requires API level 30 (current min is 29): android.app.ApplicationExitInfo#REASON_CRASH_NATIVE [InlinedApi]
+        ApplicationExitInfo.REASON_CRASH_NATIVE,
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/data/diagnostics/AppFactsCollector.kt:41: Hint: Field requires API level 30 (current min is 29): android.app.ApplicationExitInfo#REASON_ANR [InlinedApi]
+        ApplicationExitInfo.REASON_ANR,
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/data/diagnostics/AppFactsCollector.kt:42: Hint: Field requires API level 30 (current min is 29): android.app.ApplicationExitInfo#REASON_LOW_MEMORY [InlinedApi]
+        ApplicationExitInfo.REASON_LOW_MEMORY,
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/BackgroundRangingController.kt:155: Hint: Field requires API level 31 (current min is 29): android.Manifest.permission#BLUETOOTH_CONNECT [InlinedApi]
+        Manifest.permission.BLUETOOTH_CONNECT.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S },
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/BackgroundRangingController.kt:166: Hint: Field requires API level 33 (current min is 29): android.Manifest.permission#POST_NOTIFICATIONS [InlinedApi]
+            Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU },
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/ui/home/HomeViewModel.kt:385: Hint: Field requires API level 33 (current min is 29): android.content.Intent#CATEGORY_APP_WEATHER [InlinedApi]
+                mutableEvents.tryEmit(HomeEvent.LaunchAppCategory(Intent.CATEGORY_APP_WEATHER))
+                                                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/data/update/PackageInstallerApkInstaller.kt:98: Hint: Field requires API level 33 (current min is 29): android.content.pm.PackageInstaller#PACKAGE_SOURCE_OTHER [InlinedApi]
+            packageSource = PackageInstaller.PACKAGE_SOURCE_OTHER,
+                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "InlinedApi":
+   This check scans through all the Android API field references in the
+   application and flags certain constants, such as static final integers and
+   Strings, which were introduced in later versions. These will actually be
+   copied into the class files rather than being referenced, which means that
+   the value is available even when running on older devices. In some cases
+   that's fine, and in other cases it can result in a runtime crash or
+   incorrect behavior. It depends on the context, so consider the code
+   carefully and decide whether it's safe and can be suppressed or whether the
+   code needs to be guarded.
+
+   If you really want to use this API and don't need to support older devices
+   just set the minSdkVersion in your build.gradle or AndroidManifest.xml
+   files.
+
+   If your code is deliberately accessing newer APIs, and you have ensured
+   (e.g. with conditional execution) that this code will only ever be called
+   on a supported platform, then you can annotate your class or method with
+   the @TargetApi annotation specifying the local minimum SDK to apply, such
+   as @TargetApi(11), such that this check considers 11 rather than your
+   manifest file's minimum SDK as the required API level.
+
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/ui/locale/LetterCase.kt:84: Error: Call requires API level 33 (current min is 29): android.app.LocaleConfig() [NewApi]
+        val config = LocaleConfig(context)
+                     ~~~~~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/ui/locale/LetterCase.kt:85: Error: Call requires API level 33 (current min is 29): android.app.LocaleConfig#getSupportedLocales [NewApi]
+        val locales = config.supportedLocales
+                             ~~~~~~~~~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/ui/locale/LetterCase.kt:86: Error: Call requires API level 33 (current min is 29): android.app.LocaleConfig#getStatus [NewApi]
+        return if (config.status == LocaleConfig.STATUS_SUCCESS && locales != null) {
+                          ~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/java/io/github/seijikohara/femto/ui/locale/LetterCase.kt:91: Error: Call requires API level 33 (current min is 29): android.app.LocaleConfig#getStatus [NewApi]
+                "no readable locale config (status ${config.status}); capitals follow the configuration's locale",
+                                                            ~~~~~~
+
+   Explanation for issues of type "NewApi":
+   This check scans through all the Android API calls in the application and
+   warns about any calls that are not available on all versions targeted by
+   this application (according to its minimum SDK attribute in the manifest).
+
+   If you really want to use this API and don't need to support older devices
+   just set the minSdkVersion in your build.gradle or AndroidManifest.xml
+   files.
+
+   If your code is deliberately accessing newer APIs, and you have ensured
+   (e.g. with conditional execution) that this code will only ever be called
+   on a supported platform, then you can annotate your class or method with
+   the @TargetApi annotation specifying the local minimum SDK to apply, such
+   as @TargetApi(11), such that this check considers 11 rather than your
+   manifest file's minimum SDK as the required API level.
+
+   If you are deliberately setting android: attributes in style definitions,
+   make sure you place this in a values-vNN folder in order to avoid running
+   into runtime conflicts on certain devices where manufacturers have added
+   custom attributes whose ids conflict with the new ones on later platforms.
+
+   Similarly, you can use tools:targetApi="11" in an XML file to indicate that
+   the element will only be inflated in an adequate context.
+
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/build.gradle.kts:147: Hint: Not targeting the latest versions of Android; compatibility modes apply. Consider testing and updating this version. Consult the android.os.Build.VERSION_CODES javadoc for details. [OldTargetApi]
+        targetSdk = 36
+        ~~~~~~~~~~~~~~
+
+   Explanation for issues of type "OldTargetApi":
+   When your application or sdk runs on a version of Android that is more
+   recent than your targetSdk specifies that it has been tested with, various
+   compatibility modes kick in. This ensures that your application continues
+   to work, but it may look out of place. For example, if the targetSdk is
+   less than 14, your app may get an option button in the UI.
+
+   To fix this issue, set the targetSdk to the highest available value. Then
+   test your app to make sure everything works correctly. You may want to
+   consult the compatibility notes to see what changes apply to each version
+   you are adding support for:
+   https://developer.android.com/reference/android/os/Build.VERSION_CODES.html
+   as well as follow this guide:
+   https://developer.android.com/distribute/best-practices/develop/target-sdk.
+   html
+
+   https://developer.android.com/distribute/best-practices/develop/target-sdk.html
+
+/home/runner/work/femto-car-launcher/femto-car-launcher/app/src/main/AndroidManifest.xml:133: Error: Attribute enableOnBackInvokedCallback is only used in API level 33 and higher (current min is 29) [UnusedAttribute]
+        android:enableOnBackInvokedCallback="true"
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "UnusedAttribute":
+   This check finds attributes set in XML files that were introduced in a
+   version newer than the oldest version targeted by your application (with
+   the minSdkVersion attribute).
+
+   This is not an error; the application will simply ignore the attribute.
+   However, if the attribute is important to the appearance or functionality
+   of your application, you should consider finding an alternative way to
+   achieve the same result with only available attributes, and then you can
+   optionally create a copy of the layout in a layout-vNN folder which will be
+   used on API NN or higher where you can take advantage of the newer
+   attribute.
+
+   Note: This check does not only apply to attributes. For example, some tags
+   can be unused too, such as the new <tag> element in layouts introduced in
+   API 21.
+
+/home/runner/work/femto-car-launcher/femto-car-launcher/gradle/wrapper/gradle-wrapper.properties:4: Hint: A newer version of Gradle than 9.9.3 is available: 9.9.4 [AndroidGradlePluginVersion]
+distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.3-bin.zip
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "AndroidGradlePluginVersion":
+   This detector looks for usage of the Android Gradle Plugin where the
+   version you are using is not the current stable release. Using older
+   versions is fine, and there are cases where you deliberately want to stick
+   with an older version. However, you may simply not be aware that a more
+   recent version is available, and that is what this lint check helps find.
+
+/home/runner/work/femto-car-launcher/femto-car-launcher/gradle/libs.versions.toml:30: Hint: A newer version of io.github.takahirom.roborazzi than 1.81.0 is available: 1.82.0 [NewerVersionAvailable]
+roborazzi = "1.81.0"
+            ~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/gradle/libs.versions.toml:30: Hint: A newer version of io.github.takahirom.roborazzi:roborazzi than 1.81.0 is available: 1.82.0 [NewerVersionAvailable]
+roborazzi = "1.81.0"
+            ~~~~~~~~
+/home/runner/work/femto-car-launcher/femto-car-launcher/gradle/libs.versions.toml:30: Hint: A newer version of io.github.takahirom.roborazzi:roborazzi-compose than 1.81.0 is available: 1.82.0 [NewerVersionAvailable]
+roborazzi = "1.81.0"
+            ~~~~~~~~
+
+   Explanation for issues of type "NewerVersionAvailable":
+   This detector checks with a central repository to see if there are newer
+   versions available for the dependencies used by this project. This is
+   similar to the GradleDependency check, which checks for newer versions
+   available in the Android SDK tools and libraries, but this works with any
+   MavenCentral dependency, and connects to the library every time, which
+   makes it more flexible but also much slower.
+
+5 errors, 0 warnings, 13 hints
