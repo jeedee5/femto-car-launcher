@@ -3,8 +3,10 @@ package io.github.seijikohara.femto.ui.locale
 import android.app.LocaleConfig
 import android.content.Context
 import android.icu.util.ULocale
+import android.os.Build
 import android.os.LocaleList
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalContext
@@ -80,7 +82,13 @@ private object ShippedLanguages {
         return languages
     }
 
-    private fun readLanguages(context: Context): List<Locale>? {
+    // android10 fork: LocaleConfig is API 33. Below it the list is unknown, which the caller already handles by
+    // following the configuration's locale.
+    private fun readLanguages(context: Context): List<Locale>? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) readLocaleConfig(context) else null
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun readLocaleConfig(context: Context): List<Locale>? {
         val config = LocaleConfig(context)
         val locales = config.supportedLocales
         return if (config.status == LocaleConfig.STATUS_SUCCESS && locales != null) {

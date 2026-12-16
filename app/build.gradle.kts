@@ -328,6 +328,9 @@ android {
         // ApplicationExitInfo reasons, ...). Inlined constants are harmless below their level, so it reports
         // only; NewApi, which catches the calls that would crash, still fails the build.
         informational += "InlinedApi"
+        // android10 fork: UnusedAttribute flags manifest attributes newer than API 29
+        // (enableOnBackInvokedCallback, API 33). The platform ignores unknown attributes, so it reports only.
+        informational += "UnusedAttribute"
     }
 }
 
