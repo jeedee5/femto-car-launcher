@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Music sources panel (fork addition), kept in its own file so upstream string changes never conflict with it. -->
+<!-- Music sources panel (fork addition), kept in its own file so upstream string changes never conflict with it.
+     English only (not translatable): upstream ships 15 languages, and these strings are the fork's alone. -->
 <resources>
-    <string name="music_sources_empty">Tap + to add your music apps here</string>
-    <string name="music_sources_edit">Choose music apps</string>
-    <string name="music_sources_play">Play %1$s</string>
-    <string name="music_sources_picker_title">Music apps on the dashboard</string>
-    <string name="settings_group_panel_music_sources">Music sources</string>
-    <string name="settings_panel_music_sources_desc">One-tap shortcuts to your music apps and the last one played</string>
+    <string name="music_sources_empty" translatable="false">Tap + to add your music apps here</string>
+    <string name="music_sources_edit" translatable="false">Choose music apps</string>
+    <string name="music_sources_play" translatable="false">Play %1$s</string>
+    <string name="music_sources_picker_title" translatable="false">Music apps on the dashboard</string>
+    <string name="settings_group_panel_music_sources" translatable="false">Music sources</string>
+    <string name="settings_panel_music_sources_desc" translatable="false">One-tap shortcuts to your music apps and the last one played</string>
 </resources>

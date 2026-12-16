@@ -7,6 +7,10 @@ import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.display.ClockSetting
 import io.github.seijikohara.femto.data.display.SpeedUnitSetting
 import io.github.seijikohara.femto.data.display.TemperatureUnitSetting
+import io.github.seijikohara.femto.ui.locale.SpeedUnit
+import io.github.seijikohara.femto.ui.locale.TemperatureUnit
+import io.github.seijikohara.femto.ui.locale.bidiIsolated
+import io.github.seijikohara.femto.ui.locale.label
 import io.github.seijikohara.femto.ui.settings.SettingsAction
 import io.github.seijikohara.femto.ui.settings.SettingsUiState
 
@@ -24,8 +28,8 @@ internal fun UnitsSection(
             options =
                 listOf(
                     SpeedUnitSetting.AUTO to stringResource(R.string.settings_option_auto),
-                    SpeedUnitSetting.KILOMETERS to stringResource(R.string.settings_speed_km),
-                    SpeedUnitSetting.MILES to stringResource(R.string.settings_speed_mi),
+                    SpeedUnitSetting.KILOMETERS to SpeedUnit.KILOMETERS_PER_HOUR.label(),
+                    SpeedUnitSetting.MILES to SpeedUnit.MILES_PER_HOUR.label(),
                 ),
             selected = uiState.display.speedUnit,
             onSelect = { onAction(SettingsAction.SetSpeedUnit(it)) },
@@ -38,8 +42,9 @@ internal fun UnitsSection(
             options =
                 listOf(
                     TemperatureUnitSetting.AUTO to stringResource(R.string.settings_option_auto),
-                    TemperatureUnitSetting.CELSIUS to stringResource(R.string.settings_temp_celsius),
-                    TemperatureUnitSetting.FAHRENHEIT to stringResource(R.string.settings_temp_fahrenheit),
+                    TemperatureUnitSetting.CELSIUS to TemperatureUnit.CELSIUS.label().bidiIsolated(),
+                    TemperatureUnitSetting.FAHRENHEIT to
+                        TemperatureUnit.FAHRENHEIT.label().bidiIsolated(),
                 ),
             selected = uiState.display.temperatureUnit,
             onSelect = { onAction(SettingsAction.SetTemperatureUnit(it)) },

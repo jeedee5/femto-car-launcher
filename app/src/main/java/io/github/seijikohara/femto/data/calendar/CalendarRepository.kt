@@ -2,11 +2,13 @@ package io.github.seijikohara.femto.data.calendar
 
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.database.Cursor
 import android.provider.CalendarContract
-import android.text.format.DateFormat
 import android.util.Log
 import io.github.seijikohara.femto.data.clock.ClockTick
+import io.github.seijikohara.femto.data.common.broadcastFlow
 import io.github.seijikohara.femto.data.common.hasReadCalendarPermission
 import io.github.seijikohara.femto.data.system.SystemPermissionSignals
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,7 +23,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -62,33 +63,45 @@ internal class CalendarRepository(
     fun snapshotFlow(): Flow<CalendarSnapshot?> =
         combine(
             // The snapshot depends on the calendar date, the permission state,
-            // and the zone — not on the tick's minute. Keying the clock side on
-            // that triple drops the old once-a-minute full 30-day Instances
-            // scan (recurrence expansion included) while keeping the ≤1-minute
-            // pickup of a timezone change that the per-tick rebuild provided.
-            // [SystemPermissionSignals.refreshes] re-reads the key as well, so
-            // a runtime grant shows the events at once instead of at the next
-            // minute tick; onStart(Unit) lets the first tick through alone.
+            // the zone, and the locale — not on the tick's minute. Keying the
+            // clock side on those drops the old once-a-minute full 30-day
+            // Instances scan (recurrence expansion included) while keeping the
+            // ≤1-minute pickup of a timezone change that the per-tick rebuild
+            // provided. [SystemPermissionSignals.refreshes] re-reads the key as
+            // well, so a runtime grant shows the events at once instead of at
+            // the next minute tick; onStart(Unit) lets the first tick through
+            // alone. The locale broadcast, which the system sends for the
+            // device's language and for one picked for this app alone, does the
+            // same for the labels; it reports once when it registers.
             combine(
                 clockFlow,
                 SystemPermissionSignals.refreshes.onStart { emit(Unit) },
-            ) { tick, _ -> Triple(tick.date, context.hasReadCalendarPermission(), zoneProvider()) }
-                .distinctUntilChanged(),
+                context.broadcastFlow(IntentFilter(Intent.ACTION_LOCALE_CHANGED)) { },
+            ) { tick, _, _ ->
+                SnapshotKey(tick.date, context.hasReadCalendarPermission(), zoneProvider(), localeProvider())
+            }.distinctUntilChanged(),
             calendarChangeFlow(context).onStart { emit(Unit) },
             hiddenCalendarIds,
-        ) { (date, granted, zone), _, hidden ->
+        ) { key, _, hidden ->
             // The build consumes the key's own values (not fresh provider
             // reads) so the snapshot always matches the key that produced it.
-            buildSnapshot(date, granted, zone, hidden)
+            buildSnapshot(key.date, key.granted, key.zone, key.locale, hidden)
         }.distinctUntilChanged().flowOn(ioDispatcher)
+
+    private data class SnapshotKey(
+        val date: LocalDate,
+        val granted: Boolean,
+        val zone: ZoneId,
+        val locale: Locale,
+    )
 
     private fun buildSnapshot(
         today: LocalDate,
         granted: Boolean,
         zone: ZoneId,
+        locale: Locale,
         hidden: Set<Long>,
     ): CalendarSnapshot {
-        val locale = localeProvider()
         // null marks a provider fault (see readWindow); the days still build
         // from the clock alone so the strip never disappears.
         val scan = if (granted) readWindow(today, zone, hidden) else WindowScan.Empty
@@ -102,8 +115,10 @@ internal class CalendarRepository(
         }
         return CalendarSnapshot(
             today = today,
+            locale = locale,
             weekday = today.dayOfWeek.getDisplayName(TextStyle.FULL, locale),
-            monthLabel = monthLabelOf(today, locale),
+            monthLabel = monthYearLabel(today, locale),
+            monthLabelFallbacks = monthLabelFallbacks(today, locale),
             days = days,
             hasCalendarAccess = granted,
             queryFailed = scan == null,
@@ -118,24 +133,6 @@ internal class CalendarRepository(
             multipleCalendarsVisible = (scan?.calendarIds?.size ?: 0) > 1,
         )
     }
-
-    /**
-     * Format the "month year" head label using the locale's preferred field
-     * order. `getBestDateTimePattern` resolves the skeleton "yMMMM" to e.g.
-     * "MMMM y" for en (March 2026) but a year-first pattern for ja / ko
-     * (2026年3月). A hand-joined "Month Year" string would force English
-     * ordering on every locale.
-     */
-    private fun monthLabelOf(
-        today: LocalDate,
-        locale: Locale,
-    ): String =
-        today.format(
-            DateTimeFormatter.ofPattern(
-                DateFormat.getBestDateTimePattern(locale, "yMMMM"),
-                locale,
-            ),
-        )
 
     /**
      * Build the `Instances` content URI for the `today .. today + WINDOW_DAYS`

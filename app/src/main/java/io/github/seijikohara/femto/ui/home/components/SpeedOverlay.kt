@@ -57,8 +57,13 @@ import io.github.seijikohara.femto.ui.common.GlassConfig
 import io.github.seijikohara.femto.ui.common.expandOnClick
 import io.github.seijikohara.femto.ui.common.glassChrome
 import io.github.seijikohara.femto.ui.home.ActiveRouteState
-import io.github.seijikohara.femto.ui.locale.ALTITUDE_UNIT
 import io.github.seijikohara.femto.ui.locale.SpeedUnit
+import io.github.seijikohara.femto.ui.locale.altitudeLabel
+import io.github.seijikohara.femto.ui.locale.altitudeValue
+import io.github.seijikohara.femto.ui.locale.asReading
+import io.github.seijikohara.femto.ui.locale.asciiStringResource
+import io.github.seijikohara.femto.ui.locale.bidiIsolated
+import io.github.seijikohara.femto.ui.locale.contentDirection
 import io.github.seijikohara.femto.ui.locale.distanceLabel
 import io.github.seijikohara.femto.ui.locale.formatTripDistance
 import io.github.seijikohara.femto.ui.locale.label
@@ -172,12 +177,12 @@ internal fun SpeedOverlay(
             ?: NO_SPEED_PLACEHOLDER
     val distance = speedUnit.tripDistanceFromMeters(tripState.distanceMeters)
     val avgSpeed = speedUnit.speedValue(tripState.avgSpeedMs.toFloat())
-    val shortAddress = address?.displayString().orEmpty()
-    // Altitude (metres) from the fix when the chip reports it; null hides the
-    // altitude readout rather than showing a misleading 0. hasAltitude() only
-    // says the HAL filled the field, not that it filled it with a number, and
-    // Double.roundToInt() throws on NaN rather than saturating.
-    val altitudeM = location?.takeIf { it.hasAltitude() && it.altitude.isFinite() }?.altitude?.roundToInt()
+    val shortAddress = address?.displayString(String::bidiIsolated).orEmpty()
+    // Altitude in the speed unit's length unit (metres or feet) from the fix when the chip reports it; null hides the
+    // altitude readout rather than showing a misleading 0. hasAltitude() only says the HAL filled the field, not that
+    // it filled it with a number, and Double.roundToInt() throws on NaN rather than saturating.
+    val altitude =
+        location?.takeIf { it.hasAltitude() && it.altitude.isFinite() }?.altitude?.let(speedUnit::altitudeValue)
     Column(
         modifier =
             modifier
@@ -230,7 +235,8 @@ internal fun SpeedOverlay(
         ZeroIntrinsicWidth {
             AddressRow(
                 text = shortAddress.ifBlank { NO_ADDRESS_PLACEHOLDER },
-                altitudeM = altitudeM,
+                altitude = altitude,
+                altitudeUnit = speedUnit.altitudeLabel(),
             )
         }
         // The route row (issue #389 phase 3) follows the address row's divider
@@ -278,39 +284,44 @@ private fun MetricRow(
     avgSpeed: Int,
     sinceTimestamp: String?,
     onReset: () -> Unit,
-) = Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-) {
-    NowMetric(value = currentSpeed, unit = speedUnitLabel)
-    Separator()
-    SecondaryMetric(
-        key = stringResource(R.string.speed_metric_distance),
-        value = formatTripDistance(distance),
-        unit = distanceUnitLabel,
-        // Formatted through the same formatter as the live value so the locale's
-        // decimal separator is measured, not assumed.
-        widthSample = formatTripDistance(DISTANCE_WIDTH_SAMPLE),
-    )
-    Separator()
-    SecondaryMetric(
-        key = stringResource(R.string.speed_metric_avg),
-        value = "$avgSpeed",
-        unit = speedUnitLabel,
-        widthSample = THREE_DIGIT_WIDTH_SAMPLE,
-    )
-    Separator()
-    // The cell takes part in the readout's width vote, so it comes and goes by
-    // fading only: its room comes at once and goes only once it has faded, and
-    // the readout's width never moves during the fade.
-    Motion.PresenceOf(sinceTimestamp, fadeOnly = true) { SinceCell(timestamp = it) }
-    RowEndButton(
-        icon = Lucide.RotateCcw,
-        description = stringResource(R.string.speed_reset_trip),
-        reportedHeight = SeparatorHeight,
-        onClick = onReset,
-    )
-}
+) = MetricRowLayout(
+    speed = { NowMetric(value = currentSpeed, unit = speedUnitLabel) },
+    distance = {
+        Separator()
+        SecondaryMetric(
+            key = stringResource(R.string.speed_metric_distance),
+            value = formatTripDistance(distance),
+            unit = distanceUnitLabel,
+            // Formatted through the same formatter as the live value so the locale's
+            // decimal separator is measured, not assumed.
+            widthSample = formatTripDistance(DISTANCE_WIDTH_SAMPLE),
+        )
+    },
+    average = {
+        Separator()
+        SecondaryMetric(
+            key = stringResource(R.string.speed_metric_avg),
+            value = "$avgSpeed",
+            unit = speedUnitLabel,
+            widthSample = THREE_DIGIT_WIDTH_SAMPLE,
+        )
+    },
+    separator = { Separator() },
+    since = {
+        // The cell takes part in the readout's width vote, so it comes and goes by
+        // fading only: its room comes at once and goes only once it has faded, and
+        // the readout's width never moves during the fade.
+        Motion.PresenceOf(sinceTimestamp, fadeOnly = true) { SinceCell(timestamp = it) }
+    },
+    reset = {
+        RowEndButton(
+            icon = Lucide.RotateCcw,
+            description = stringResource(R.string.speed_reset_trip),
+            reportedHeight = SeparatorHeight,
+            onClick = onReset,
+        )
+    },
+)
 
 @Composable
 private fun NowMetric(
@@ -447,9 +458,9 @@ private fun tripStartTimestamp(
         }
     }
 
-// "Since / 8:04" — when the current reset-to-reset trip began (the wall-clock
+// "SINCE / 8:04" — when the current reset-to-reset trip began (the wall-clock
 // time of its first GPS fix, also the track log's first point for the trip). A
-// compact two-line cell (the "Since" key over the timestamp, the same key-over-
+// compact two-line cell (the "SINCE" key over the timestamp, the same key-over-
 // value shape as the distance / average cells) placed just before the reset
 // button, so the trip-start time sits at the speed/distance height rather than
 // spreading across a row below. Only shown once the trip has a start time; it is
@@ -474,7 +485,8 @@ private fun SinceCell(timestamp: String) =
 @Composable
 private fun AddressRow(
     text: String,
-    altitudeM: Int?,
+    altitude: Int?,
+    altitudeUnit: String,
 ) = Row(
     // Fill the width the metric row won (the [ZeroIntrinsicWidth] wrapper keeps
     // this row's long strings out of the overlay's intrinsic vote), so a long
@@ -499,7 +511,8 @@ private fun AddressRow(
     ) { address ->
         Text(
             text = address,
-            style = rowCaptionStyle(tabularFigures = false),
+            // The geocoder's line, in whatever scripts the place's names are written in.
+            style = rowCaptionStyle(tabularFigures = false).contentDirection(),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = RowToneAlpha),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -511,18 +524,18 @@ private fun AddressRow(
     // room). Hidden when the fix carries no altitude; it comes and goes by
     // fading only, taking its room at once and keeping it until it has faded,
     // and a leaving readout shows the last altitude it had.
-    Motion.PresenceOf(altitudeM, fadeOnly = true) { metres ->
-        // "ALT 42" + a dimmed trailing "m" on the label's baseline (altitude is
-        // always metres), matching the shared dashboard value/unit treatment.
+    Motion.PresenceOf(altitude, fadeOnly = true) { reading ->
+        // "ALT 42" + a dimmed trailing unit ("m" or "ft") on the label's baseline,
+        // matching the shared dashboard value/unit treatment.
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = stringResource(R.string.speed_altitude, metres),
+                text = asciiStringResource(R.string.speed_altitude, reading.asReading()),
                 style = MaterialTheme.typography.eyebrow(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = RowToneAlpha),
                 maxLines = 1,
                 modifier = Modifier.alignByBaseline(),
             )
-            UnitSuffix(ALTITUDE_UNIT, modifier = Modifier.alignByBaseline())
+            UnitSuffix(altitudeUnit, modifier = Modifier.alignByBaseline())
         }
     }
 }

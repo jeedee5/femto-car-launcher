@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -30,6 +31,7 @@ import com.composables.icons.lucide.Play
 import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.data.music.MusicCardState
 import io.github.seijikohara.femto.ui.common.glassChrome
+import io.github.seijikohara.femto.ui.locale.bidiIsolated
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoIcon
 import io.github.seijikohara.femto.ui.theme.cardCta
@@ -211,7 +213,7 @@ internal fun MusicLastPlayedState(
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         ResumeButton(
             resuming = state.resuming,
-            description = stringResource(R.string.music_resume, state.track.title),
+            description = stringResource(R.string.music_resume, state.track.title.bidiIsolated()),
             onClick = { onResume(state.track.packageName) },
         )
     }
@@ -251,6 +253,20 @@ private fun PlayingHeightReserve(
             .single()
             .measure(constraints.copy(minHeight = sampleHeight.coerceIn(constraints.minHeight, constraints.maxHeight)))
     layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+}
+
+/**
+ * A measured-only sample of the music card's height, the same in every state: the Playing card's content
+ * ([PlayingHeightSample]), which the idle cards reserve ([PlayingHeightReserve]). The wide portrait row
+ * (`InfoCardRow`) measures it at the music card's width and never places it; its semantics are cleared, so no screen
+ * reader finds it either.
+ */
+@Composable
+internal fun MusicHeightSample(
+    showAlbum: Boolean,
+    modifier: Modifier = Modifier,
+) = Box(modifier = modifier.clearAndSetSemantics {}) {
+    PlayingHeightSample(showAlbum = showAlbum)
 }
 
 // Measured-only mirror of the Playing card's content: the meta block over the

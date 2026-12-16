@@ -9,6 +9,7 @@ import io.github.seijikohara.femto.data.display.DockPosition
 import io.github.seijikohara.femto.data.display.DriverSide
 import io.github.seijikohara.femto.ui.home.DashboardSettings
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
+import kotlin.math.ceil
 
 // The share of the map's width that [reserve] covers from one side edge, as the map
 // takes it (MapConfig.rightSafeFraction / leftSafeFraction). Not capped here: the map
@@ -48,9 +49,10 @@ internal fun cardSideInset(
     }
 
 // Whether the date-only calendar card wraps its head instead of taking the
-// weighted calendar + weather row. Only without the weather card: beside it the
-// calendar keeps the row's height, as the agenda card does, so the pair still
-// reads as one row with both heads on the shared hero line.
+// calendar + weather pair's place. Only without the weather card: beside it the
+// calendar takes the pair's height, as the agenda card does, so the pair still
+// reads as one row with both heads on the shared hero line. The stacked cards only:
+// in the wide portrait row the music card stands beside it (InfoCardRow).
 internal fun calendarWrapsHead(
     panels: PanelVisibility,
     calendarDateOnly: Boolean,
@@ -83,14 +85,39 @@ internal const val FLOATING_CARD_WIDTH_FRACTION = 0.40f
 internal val FloatingCardWidthMin: Dp = 260.dp
 internal val FloatingCardWidthMax: Dp = 350.dp
 
-// Cap on the floating card cluster's height (right column and portrait band) so the
-// cards keep their designed proportions on tall displays (1080 dp+) instead of
-// stretching — the music card especially — into sparse glass; the freed height goes
-// to the full-bleed map. Sits above the 720 dp head-unit column, which still fills.
+// The narrowest a calendar or weather card may be beside the music card in the wide
+// portrait row (infoCardsFitOneRow). The landscape pair cards run from about 106 dp
+// (a 260 dp column at the 24 dp margin) to about 163 dp (a 350 dp column at the 12 dp
+// margin), and the 853 × 512 dp reference head unit gives each about 158 dp: a row
+// card is never narrower than the pair the cards are designed around.
+internal val RowPairCardMinWidth: Dp = 160.dp
+
+// Whether the portrait band's info cards fit in one row: the music card at its
+// landscape width ([musicWidth], DashboardLayout.landscapeCardWidth) and two pair cards
+// of at least RowPairCardMinWidth, with a gap between each. Two pair cards even when
+// one is hidden, so hiding a card never turns the band over between its two forms.
+// Judged in pixels, with the rounding InfoCardRow splits the band by: summing dp and
+// rounding once could let a pair card come out a pixel under RowPairCardMinWidth. The
+// minimum rounds up for the same reason, so no pair card is ever under it.
+internal fun infoCardsFitOneRow(
+    bandWidth: Int,
+    musicWidth: Dp,
+    cardGap: Dp,
+    density: Density,
+): Boolean =
+    with(density) {
+        bandWidth >=
+            musicWidth.roundToPx() + ceil(RowPairCardMinWidth.toPx()).toInt() * 2 + cardGap.roundToPx() * 2
+    }
+
+// Ceiling on the floating card cluster's height (right column and portrait band).
+// The cluster takes its height from its cards (FloatingCardColumn); the ceiling only
+// keeps a busy calendar from taking more than this much of a tall display (1080 dp+)
+// from the full-bleed map.
 internal val CardClusterMaxHeight: Dp = 680.dp
 
-// The share of the height the portrait bottom card band takes (capped by
-// CardClusterMaxHeight on tall panels).
+// The most of the height the portrait bottom card band may take (and at most
+// CardClusterMaxHeight on tall panels); the band wraps its cards below it.
 internal const val PORTRAIT_CARD_HEIGHT_FRACTION = 0.52f
 
 // Where the dashboard puts its cards, its dock and the marker, decided from the
@@ -101,7 +128,6 @@ internal data class DashboardLayout(
     val outerPad: Dp,
     val landscapeCards: Boolean,
     val bottomCards: Boolean,
-    val bandWrapsCards: Boolean,
     val floatingCardWidth: Dp,
     val dockExtent: Dp,
     val attributionBottomInset: Dp,
@@ -119,6 +145,10 @@ internal data class DashboardLayout(
     // What the landscape card column covers from its side edge: the marker's side
     // reserve and the speed readout's inset, so the two share one centre line.
     val cardFootprint: Dp get() = cardColumnFootprint(landscapeCards, floatingCardWidth, cardGap)
+
+    // The landscape cards' own width: the column less the one outer margin it holds on
+    // its card side. The wide portrait row gives the music card this width too.
+    val landscapeCardWidth: Dp get() = floatingCardWidth - outerPad
 
     // How far the clock and the map corner keep from the card side: the column's
     // footprint in landscape, the outer margin otherwise.
@@ -189,11 +219,10 @@ internal fun dashboardLayout(
         (if (mirror) 0.dp else cardReserve) + (if (settings.dockPosition == DockPosition.RIGHT) dockExtent else 0.dp)
     val leftReserve =
         (if (mirror) cardReserve else 0.dp) + (if (settings.dockPosition == DockPosition.LEFT) dockExtent else 0.dp)
-    // The band height as the cards actually get it: a fraction of the overlay box
-    // (the viewport already inset by the dock), so the speed/marker reserve matches
-    // the rendered band instead of over-reserving by the dock's extent.
-    // Capped so the band keeps its designed height on tall portrait panels rather
-    // than stretching the cards into sparse glass; the extra height goes to the map.
+    // The ceiling on the band's height: a fraction of the overlay box (the viewport
+    // already inset by the dock), capped on tall portrait panels so a busy calendar
+    // never takes the map's share. The band wraps its cards below it, and stands in
+    // for the band's height until the band has been measured (bottomCardExtent).
     val bottomCardBand =
         if (bottomCards) {
             ((viewport.height - dockExtent) * PORTRAIT_CARD_HEIGHT_FRACTION).coerceAtMost(CardClusterMaxHeight)
@@ -204,7 +233,6 @@ internal fun dashboardLayout(
         outerPad = outerPad,
         landscapeCards = landscapeCards,
         bottomCards = bottomCards,
-        bandWrapsCards = bottomCards && calendarWrapsHead(settings.panels, settings.calendarDateOnly),
         floatingCardWidth = floatingCardWidth,
         dockExtent = dockExtent,
         attributionBottomInset = attributionBottomInset,
@@ -218,14 +246,13 @@ internal fun dashboardLayout(
     )
 }
 
-// The height the portrait band actually takes. bottomCardBand except when the
-// date-only calendar wraps its head (calendarWrapsHead): the band then ends
-// where its cards do, below the cap, so the speed overlay and the marker
-// reserve follow the band's measured height down. Until the first measure
-// (and after the mode turns over, which resets it) the cap stands in: an
-// unmeasured [wrappedBandHeight] is zero.
+// The height the portrait band actually takes: the band wraps its cards below
+// the ceiling bottomCardBand and reports its measured [wrappedBandHeight], so
+// the speed overlay, the marker reserve and the map controls follow the band's
+// top edge. Until the first measure (and after the mode turns over, which resets
+// it) the ceiling stands in: an unmeasured [wrappedBandHeight] is zero.
 internal fun DashboardLayout.bottomCardExtent(wrappedBandHeight: Dp): Dp =
-    if (bandWrapsCards && wrappedBandHeight > 0.dp) wrappedBandHeight else bottomCardBand
+    if (bottomCards && wrappedBandHeight > 0.dp) wrappedBandHeight else bottomCardBand
 
 // The share of the viewport's height the map keeps the marker above: the speed
 // readout, its clearance, a bottom dock and what lies below the readout. In px, as

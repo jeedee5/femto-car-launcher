@@ -10,6 +10,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import io.github.seijikohara.femto.testfixtures.FAKE_MUSIC_PACKAGE
 import io.github.seijikohara.femto.testfixtures.FakeMediaApps
+import io.github.seijikohara.femto.testfixtures.SessionJoiningAtRegistrationManager
 import io.github.seijikohara.femto.testfixtures.addFakeSession
 import io.github.seijikohara.femto.testfixtures.grantNotificationListenerAccess
 import io.github.seijikohara.femto.testfixtures.pushPlaybackState
@@ -92,6 +93,16 @@ class PlatformResumePortTest {
             port.sessions(FAKE_MUSIC_PACKAGE).test {
                 assertEquals(ResumeWatch(), awaitItem())
                 sessionManager.addFakeSession(application, FAKE_MUSIC_PACKAGE, PlaybackState.STATE_PLAYING)
+                assertEquals(ResumeWatch(target = SessionPlayback.PLAYING), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    @Config(shadows = [SessionJoiningAtRegistrationManager::class])
+    fun `a session that joins while the watch starts listening is heard`() =
+        runTest {
+            port.sessions(FAKE_MUSIC_PACKAGE).test {
                 assertEquals(ResumeWatch(target = SessionPlayback.PLAYING), awaitItem())
                 cancelAndIgnoreRemainingEvents()
             }

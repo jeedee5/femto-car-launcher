@@ -160,7 +160,8 @@ class SystemUnitsTest {
 
     @Test
     fun `degreesLabel rounds a half degree up and adds the degree sign`() {
-        assertEquals("0°", TemperatureUnit.CELSIUS.degreesLabel(-0.5))
+        // The reading sits in a left-to-right isolate (U+2066 ... U+2069).
+        assertEquals("\u20660°\u2069", TemperatureUnit.CELSIUS.degreesLabel(-0.5))
     }
 
     @Test
@@ -270,5 +271,24 @@ class SystemUnitsTest {
                 precipitationValueLabel(threshold * 0.4, unit),
             )
         }
+    }
+
+    @Test
+    fun `altitude reads in metres for the metric unit`() {
+        assertEquals(100, SpeedUnit.KILOMETERS_PER_HOUR.altitudeValue(100.3))
+        assertEquals("m", SpeedUnit.KILOMETERS_PER_HOUR.altitudeLabel())
+    }
+
+    @Test
+    fun `altitude reads in feet for the imperial unit`() {
+        assertEquals(329, SpeedUnit.MILES_PER_HOUR.altitudeValue(100.3))
+        assertEquals("ft", SpeedUnit.MILES_PER_HOUR.altitudeLabel())
+    }
+
+    @Test
+    fun `imperial altitude rounds after the conversion`() {
+        // 100.3 m is 329.07 ft; converting the rounded 100 m would read 328.
+        assertEquals(329, SpeedUnit.MILES_PER_HOUR.altitudeValue(100.3))
+        assertNotEquals(SpeedUnit.MILES_PER_HOUR.altitudeValue(100.0), SpeedUnit.MILES_PER_HOUR.altitudeValue(100.3))
     }
 }

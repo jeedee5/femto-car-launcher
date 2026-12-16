@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -63,8 +62,13 @@ import io.github.seijikohara.femto.R
 import io.github.seijikohara.femto.ui.common.MaximizePanel
 import io.github.seijikohara.femto.ui.common.OncePerOpening
 import io.github.seijikohara.femto.ui.common.dateTimeText
-import io.github.seijikohara.femto.ui.locale.ALTITUDE_UNIT
+import io.github.seijikohara.femto.ui.locale.LtrLayout
 import io.github.seijikohara.femto.ui.locale.SpeedUnit
+import io.github.seijikohara.femto.ui.locale.altitudeLabel
+import io.github.seijikohara.femto.ui.locale.altitudeValue
+import io.github.seijikohara.femto.ui.locale.asReading
+import io.github.seijikohara.femto.ui.locale.asciiPluralStringResource
+import io.github.seijikohara.femto.ui.locale.asciiStringResource
 import io.github.seijikohara.femto.ui.locale.distanceLabel
 import io.github.seijikohara.femto.ui.locale.label
 import io.github.seijikohara.femto.ui.locale.odometerText
@@ -74,7 +78,6 @@ import io.github.seijikohara.femto.ui.theme.FemtoIcon
 import io.github.seijikohara.femto.ui.theme.eyebrow
 import io.github.seijikohara.femto.ui.theme.glanceCaption
 import io.github.seijikohara.femto.ui.theme.panelMetric
-import kotlin.math.roundToInt
 
 private const val PLAY_SECONDS = 22f
 
@@ -347,7 +350,7 @@ private fun TripChip(
                         if (trip.isCurrent) {
                             stringResource(R.string.trip_viz_current)
                         } else {
-                            pluralStringResource(R.plurals.trip_viz_point_count, trip.pointCount, trip.pointCount)
+                            asciiPluralStringResource(R.plurals.trip_viz_point_count, trip.pointCount, trip.pointCount)
                         },
                     style = MaterialTheme.typography.glanceCaption(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
@@ -396,18 +399,18 @@ private fun TripStatsRow(
         unit = speedUnit.label(),
     )
     if (stats.hasAltitude) {
-        // The altitude envelope ("12–348 m"): the trip's lowest and highest
+        // The altitude envelope ("12–348 m", or in feet for imperial): the trip's lowest and highest
         // points, which read directly off the rendered elevation curtain —
         // unlike the previous cumulative-climb sum, which had no visual anchor.
         StatCell(
             label = stringResource(R.string.trip_viz_altitude),
             value =
-                stringResource(
+                asciiStringResource(
                     R.string.trip_viz_altitude_range,
-                    stats.minAltitudeM.roundToInt(),
-                    stats.maxAltitudeM.roundToInt(),
+                    speedUnit.altitudeValue(stats.minAltitudeM).asReading(),
+                    speedUnit.altitudeValue(stats.maxAltitudeM).asReading(),
                 ),
-            unit = ALTITUDE_UNIT,
+            unit = speedUnit.altitudeLabel(),
         )
     }
 }
@@ -434,9 +437,9 @@ internal fun tripDurationOf(millis: Long): TripDuration {
 private fun formatDuration(millis: Long): String {
     val (hours, minutes, seconds) = tripDurationOf(millis)
     return when {
-        hours > 0 -> stringResource(R.string.trip_viz_duration_hm, hours, minutes)
-        minutes > 0 -> stringResource(R.string.trip_viz_duration_ms, minutes, seconds)
-        else -> stringResource(R.string.trip_viz_duration_s, seconds)
+        hours > 0 -> asciiStringResource(R.string.trip_viz_duration_hm, hours, minutes)
+        minutes > 0 -> asciiStringResource(R.string.trip_viz_duration_ms, minutes, seconds)
+        else -> asciiStringResource(R.string.trip_viz_duration_s, seconds)
     }
 }
 
@@ -502,40 +505,45 @@ private fun FlyoverScrubBar(
     var drag by remember { mutableStateOf<Float?>(null) }
     val shown = (drag ?: progress).coerceIn(0f, 1f)
     val scrubLabel = stringResource(R.string.trip_viz_scrub)
-    Box(
-        modifier =
-            modifier
-                .height(FemtoDimens.MinTouchTarget)
-                .progressSemantics(shown)
-                .semantics {
-                    contentDescription = scrubLabel
-                    setProgress(label = scrubLabel) { target ->
-                        onScrub(target.coerceIn(0f, 1f))
-                        true
-                    }
-                }.pointerInput(Unit) {
-                    detectTapGestures { offset -> onScrub(fractionAt(offset.x)) }
-                }.pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset -> drag = fractionAt(offset.x) },
-                        onHorizontalDrag = { change, _ ->
-                            val f = fractionAt(change.position.x)
-                            drag = f
-                            onScrub(f)
-                            change.consume()
-                        },
-                        onDragEnd = { drag = null },
-                        onDragCancel = { drag = null },
-                    )
-                },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        ThinProgressTrack(
-            fraction = shown,
-            height = ScrubTrackHeight,
-            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-            fillColor = MaterialTheme.colorScheme.primary,
-        )
+    // Left to right in every layout direction, like the music progress: the
+    // flyover is a playback timeline, and the gestures count from the left edge
+    // (fractionAt), so a mirrored fill would sit opposite the finger.
+    LtrLayout {
+        Box(
+            modifier =
+                modifier
+                    .height(FemtoDimens.MinTouchTarget)
+                    .progressSemantics(shown)
+                    .semantics {
+                        contentDescription = scrubLabel
+                        setProgress(label = scrubLabel) { target ->
+                            onScrub(target.coerceIn(0f, 1f))
+                            true
+                        }
+                    }.pointerInput(Unit) {
+                        detectTapGestures { offset -> onScrub(fractionAt(offset.x)) }
+                    }.pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset -> drag = fractionAt(offset.x) },
+                            onHorizontalDrag = { change, _ ->
+                                val f = fractionAt(change.position.x)
+                                drag = f
+                                onScrub(f)
+                                change.consume()
+                            },
+                            onDragEnd = { drag = null },
+                            onDragCancel = { drag = null },
+                        )
+                    },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            ThinProgressTrack(
+                fraction = shown,
+                height = ScrubTrackHeight,
+                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                fillColor = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 

@@ -14,6 +14,7 @@ import io.github.seijikohara.femto.testfixtures.fakeTripState
 import io.github.seijikohara.femto.testfixtures.performClickAndSettle
 import io.github.seijikohara.femto.testfixtures.stringRes
 import io.github.seijikohara.femto.ui.locale.SpeedUnit
+import io.github.seijikohara.femto.ui.locale.asReading
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
 import org.junit.Rule
 import org.junit.Test
@@ -73,6 +74,41 @@ class SpeedOverlayTest {
         rule.onAllNodesWithText("mph", substring = true).assertCountEquals(2)
         rule.onAllNodesWithText("mi", substring = true).assertCountEquals(1)
         rule.onAllNodesWithText("km", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun shows_the_altitude_in_metres_for_the_metric_unit() {
+        setOverlay(SpeedUnit.KILOMETERS_PER_HOUR, altitudeM = 100.3)
+
+        rule.onNodeWithText(stringRes(R.string.speed_altitude, 100.asReading())).assertIsDisplayed()
+        rule.onNodeWithText("m").assertIsDisplayed()
+        rule.onAllNodesWithText("ft").assertCountEquals(0)
+    }
+
+    @Test
+    fun shows_the_altitude_in_feet_for_the_imperial_unit() {
+        // 100.3 m is 329.07 ft; rounding the metres first would read 328.
+        setOverlay(SpeedUnit.MILES_PER_HOUR, altitudeM = 100.3)
+
+        rule.onNodeWithText(stringRes(R.string.speed_altitude, 329.asReading())).assertIsDisplayed()
+        rule.onNodeWithText("ft").assertIsDisplayed()
+        rule.onAllNodesWithText("m").assertCountEquals(0)
+    }
+
+    private fun setOverlay(
+        speedUnit: SpeedUnit,
+        altitudeM: Double,
+    ) = rule.setContent {
+        FemtoTheme {
+            SpeedOverlay(
+                location = fakeLocation(altitudeM = altitudeM),
+                address = fakeAddress(),
+                tripState = fakeTripState(),
+                speedUnit = speedUnit,
+                is24Hour = true,
+                onReset = {},
+            )
+        }
     }
 
     @Test

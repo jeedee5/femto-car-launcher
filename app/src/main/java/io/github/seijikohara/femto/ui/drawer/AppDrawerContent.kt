@@ -1,5 +1,6 @@
 package io.github.seijikohara.femto.ui.drawer
 
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import io.github.seijikohara.femto.data.apps.DrawerIconSize
 import io.github.seijikohara.femto.data.apps.DrawerLayout
 import io.github.seijikohara.femto.data.apps.key
 import io.github.seijikohara.femto.ui.common.FemtoHorizontalDivider
+import io.github.seijikohara.femto.ui.common.ScrollEdgeFrame
 import io.github.seijikohara.femto.ui.drawer.components.AlphabetIndexRail
 import io.github.seijikohara.femto.ui.drawer.components.AppItemActions
 import io.github.seijikohara.femto.ui.drawer.components.AppItemMenu
@@ -50,6 +52,7 @@ import io.github.seijikohara.femto.ui.drawer.components.FloatingLetterIndicator
 import io.github.seijikohara.femto.ui.drawer.components.IndexRailWidth
 import io.github.seijikohara.femto.ui.drawer.components.PinnedDock
 import io.github.seijikohara.femto.ui.drawer.components.RecentAppsRow
+import io.github.seijikohara.femto.ui.locale.resourceLocale
 import io.github.seijikohara.femto.ui.theme.FemtoCircularProgressIndicator
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.drawerBody
@@ -93,7 +96,8 @@ internal const val APP_DRAWER_PROGRESS_TEST_TAG = "app-drawer-progress"
  * ranks/filters the flat list and steps the Recent row and A-Z rail aside (a
  * jump-to-letter rail over a relevance-ranked subset would be confusing). The
  * caller supplies [layout] and [iconSize] from the persisted drawer
- * preferences; the panel bar owns their toggles.
+ * preferences; the panel bar owns their toggles. The list or grid shows a divider at each edge it can still scroll
+ * past unless [scrollEdges] is false, for a host that draws its own seam above the content.
  */
 @Composable
 internal fun AppDrawerContent(
@@ -108,6 +112,7 @@ internal fun AppDrawerContent(
     onReorderPins: (List<String>) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    scrollEdges: Boolean = true,
 ) = when (uiState) {
     is AppDrawerUiState.Content -> {
         ContentState(
@@ -121,6 +126,7 @@ internal fun AppDrawerContent(
             recentApps = uiState.recentApps,
             actions = actions,
             onReorderPins = onReorderPins,
+            scrollEdges = scrollEdges,
             modifier = modifier,
         )
     }
@@ -152,6 +158,7 @@ private fun ContentState(
     recentApps: List<AppEntry>,
     actions: AppItemActions,
     onReorderPins: (List<String>) -> Unit,
+    scrollEdges: Boolean,
     modifier: Modifier = Modifier,
 ) = Column(modifier = modifier.fillMaxSize()) {
     if (apps.isEmpty()) {
@@ -162,8 +169,15 @@ private fun ContentState(
     // Hidden apps drop out of the grid and Recent row unless the user turned on
     // "Show hidden" (the display-options toggle) to reach an Unhide — the dock's
     // pins are independent and stay put. Filter before ranking so a hidden app
-    // never surfaces in search results either.
-    val visibleApps = remember(apps, hidden, showHidden) { withoutHidden(apps, hidden, showHidden) { it.key } }
+    // never surfaces in search results either. The apps sort here, where the
+    // language is known: the order and the A-Z sections come from one alphabet,
+    // so each section's apps sit together.
+    val locale = resourceLocale()
+    val alphabet = remember(locale) { DrawerAlphabet(locale) }
+    val visibleApps =
+        remember(apps, hidden, showHidden, alphabet) {
+            alphabet.sorted(withoutHidden(apps, hidden, showHidden) { it.key }) { it.label }
+        }
     val visibleRecent =
         remember(recentApps, hidden, showHidden) { withoutHidden(recentApps, hidden, showHidden) { it.key } }
     // Prefix matches rank before substring matches; an empty query shows everything.
@@ -178,8 +192,8 @@ private fun ContentState(
     // below agree on whether the rail is showing, and inset by the same
     // width when it is — see IndexRailWidth.
     val sectionIndex: Map<String, Int> =
-        remember(matched, isSearching) {
-            if (isSearching) emptyMap() else sectionStartIndices(matched) { it.label }
+        remember(matched, isSearching, alphabet) {
+            if (isSearching) emptyMap() else sectionStartIndices(matched, alphabet) { it.label }
         }
     // A single bucket (or none) means nothing to jump between.
     val showRail = sectionIndex.size > 1
@@ -195,15 +209,19 @@ private fun ContentState(
         } else {
             val dimensions = iconSize.dimensions()
             val letters = remember(sectionIndex) { sectionIndex.keys.toList() }
-            val sectionStarts = remember(sectionIndex) { sectionIndex.values.toSet() }
+            // Each section's first index to its letter, so a row's marker shows the rail's letter.
+            val sectionStarts = remember(sectionIndex) {
+                sectionIndex.entries.associate { (letter, index) ->
+                    index to
+                        letter
+                }
+            }
             // A query forces the list layout so labels stay readable while searching.
             val effective = effectiveLayout(layout, query)
             val gridState = rememberLazyGridState()
             val listState = rememberLazyListState()
+            val scrollState: ScrollableState = if (effective == DrawerLayout.GRID) gridState else listState
             val scope = rememberCoroutineScope()
-            // The app list/grid flows continuously (no per-letter header breaking a
-            // row), inset from the rail's width so nothing scrolls under it.
-            val contentModifier = Modifier.fillMaxSize().padding(end = railInset)
             // The grid already insets a full-span item by its own ScreenPadding
             // contentPadding, so the embedded leading block drops its horizontal
             // padding there to stay column-aligned with the tiles; the list carries
@@ -230,32 +248,41 @@ private fun ContentState(
             // The leading block occupies one lazy slot ahead of the apps, so an
             // A-Z jump into the flat app index steps past it.
             val leadingOffset = if (leading != null) 1 else 0
-            when (effective) {
-                DrawerLayout.GRID -> {
-                    GridApps(
-                        matched,
-                        pinnedSet,
-                        hidden,
-                        dimensions,
-                        actions,
-                        modifier = contentModifier,
-                        state = gridState,
-                        leading = leading,
-                    )
-                }
+            // The app list/grid flows continuously (no per-letter header breaking a
+            // row), inset from the rail's width so nothing scrolls under it, and
+            // framed by a divider at each edge it can still scroll past.
+            ScrollEdgeFrame(
+                scroll = scrollState,
+                modifier = Modifier.fillMaxSize().padding(end = railInset),
+                edges = scrollEdges,
+            ) {
+                when (effective) {
+                    DrawerLayout.GRID -> {
+                        GridApps(
+                            matched,
+                            pinnedSet,
+                            hidden,
+                            dimensions,
+                            actions,
+                            modifier = Modifier.fillMaxSize(),
+                            state = gridState,
+                            leading = leading,
+                        )
+                    }
 
-                DrawerLayout.LIST -> {
-                    ListApps(
-                        matched,
-                        pinnedSet,
-                        hidden,
-                        dimensions,
-                        sectionStarts,
-                        actions,
-                        modifier = contentModifier,
-                        state = listState,
-                        leading = leading,
-                    )
+                    DrawerLayout.LIST -> {
+                        ListApps(
+                            matched,
+                            pinnedSet,
+                            hidden,
+                            dimensions,
+                            sectionStarts,
+                            actions,
+                            modifier = Modifier.fillMaxSize(),
+                            state = listState,
+                            leading = leading,
+                        )
+                    }
                 }
             }
             if (showRail) {
@@ -391,7 +418,7 @@ private fun ListApps(
     pinnedSet: Set<String>,
     hidden: Set<String>,
     dimensions: DrawerDimensions,
-    sectionStarts: Set<Int>,
+    sectionStarts: Map<Int, String>,
     actions: AppItemActions,
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
@@ -404,9 +431,7 @@ private fun ListApps(
     }
     itemsIndexed(items = apps, key = { _, entry -> entry.key }) { index, entry ->
         Column {
-            if (index in sectionStarts) {
-                InlineLetterMarker(letter = sectionKeyOf(entry.label))
-            }
+            sectionStarts[index]?.let { letter -> InlineLetterMarker(letter = letter) }
             DrawerAppItem(
                 entry = entry,
                 layout = DrawerLayout.LIST,

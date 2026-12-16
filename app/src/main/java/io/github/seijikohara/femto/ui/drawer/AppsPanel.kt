@@ -45,7 +45,6 @@ import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.EllipsisVertical
 import com.composables.icons.lucide.LayoutGrid
-import com.composables.icons.lucide.LayoutList
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Search
 import dev.chrisbanes.haze.HazeState
@@ -59,9 +58,11 @@ import io.github.seijikohara.femto.ui.common.GlassConfig
 import io.github.seijikohara.femto.ui.common.GlassPanelSurface
 import io.github.seijikohara.femto.ui.common.PanelIconButton
 import io.github.seijikohara.femto.ui.drawer.components.AppItemActions
+import io.github.seijikohara.femto.ui.locale.uppercaseInResourceLanguage
 import io.github.seijikohara.femto.ui.theme.FemtoDimens
 import io.github.seijikohara.femto.ui.theme.FemtoIcon
 import io.github.seijikohara.femto.ui.theme.FemtoTheme
+import io.github.seijikohara.femto.ui.theme.MirroredIcons
 import io.github.seijikohara.femto.ui.theme.PreviewLightDark
 import io.github.seijikohara.femto.ui.theme.drawerBody
 import io.github.seijikohara.femto.ui.theme.eyebrow
@@ -194,6 +195,9 @@ internal fun AppsPanel(
                                     .fillMaxSize()
                                     .padding(FemtoDimens.CardPadding)
                                     .testTag(APP_DRAWER_SEARCH_RESULTS_TEST_TAG),
+                            // The expanded search view draws its own always-visible divider
+                            // under the input, so a scroll-edge divider would double it.
+                            scrollEdges = false,
                         )
                     }
                 },
@@ -245,7 +249,7 @@ private fun AppsTopBar(
         searchField(Modifier.weight(1f))
     } else {
         Text(
-            text = stringResource(R.string.nav_apps).uppercase(),
+            text = stringResource(R.string.nav_apps).uppercaseInResourceLanguage(),
             style = MaterialTheme.typography.eyebrow(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -319,7 +323,7 @@ private fun DisplayOptionsButton(
                 modifier = Modifier.sizeIn(minHeight = FemtoDimens.MinTouchTarget),
                 leadingIcon = {
                     FemtoIcon(
-                        imageVector = if (layout == DrawerLayout.GRID) Lucide.LayoutList else Lucide.LayoutGrid,
+                        imageVector = if (layout == DrawerLayout.GRID) MirroredIcons.ListLayout else Lucide.LayoutGrid,
                         contentDescription = null,
                     )
                 },

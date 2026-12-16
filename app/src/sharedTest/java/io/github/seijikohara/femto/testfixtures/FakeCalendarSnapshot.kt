@@ -5,11 +5,16 @@ import io.github.seijikohara.femto.data.calendar.DayCell
 import io.github.seijikohara.femto.data.calendar.EventItem
 import java.time.LocalDate
 import java.time.LocalTime
+import java.util.Locale
 
 internal fun fakeCalendarSnapshot(
     today: LocalDate = LocalDate.of(2026, 5, 1),
+    // The locale the labels below are written in; a caller that passes labels of
+    // another language passes their locale with them.
+    locale: Locale = Locale.ENGLISH,
     weekday: String = "Friday",
     monthLabel: String = "May 2026",
+    monthLabelFallbacks: List<String> = emptyList(),
     days: List<DayCell> =
         listOf(
             DayCell(
@@ -35,13 +40,18 @@ internal fun fakeCalendarSnapshot(
 ): CalendarSnapshot =
     CalendarSnapshot(
         today = today,
+        locale = locale,
         weekday = weekday,
         monthLabel = monthLabel,
+        monthLabelFallbacks = monthLabelFallbacks,
         days = days,
         hasCalendarAccess = hasCalendarAccess,
         queryFailed = queryFailed,
         multipleCalendarsVisible = multipleCalendarsVisible,
     )
 
-/** The head's month line of [fakeCalendarSnapshot]: its label, uppercased as the head draws it. */
-internal val FAKE_CALENDAR_HEAD_MONTH = fakeCalendarSnapshot().monthLabel.uppercase()
+/**
+ * The head's month line of [fakeCalendarSnapshot] as its semantics read it: the label as written. The head draws it
+ * uppercased but gives a screen reader the label in normal case.
+ */
+internal val FAKE_CALENDAR_HEAD_MONTH = fakeCalendarSnapshot().monthLabel
